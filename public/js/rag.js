@@ -5,7 +5,7 @@ import { escapeHtml } from "./format.js";
 const STORAGE_API_KEY = "dept_manager_gemini_api_key";
 const STORAGE_MODEL_KEY = "dept_manager_gemini_model";
 const DEFAULT_MODEL = "gemini-3.8-flash";
-const MAX_CONTEXT_CHARS = 32000;
+const MAX_CONTEXT_CHARS = 90000;
 
 const FALLBACK_MODELS = [
   { id: "gemini-3.8-flash", label: "gemini-3.8-flash (추천)" },
@@ -20,21 +20,13 @@ export const RAG_PROMPT_TEMPLATE = `당신은 대학 학과 행정업무를 지�
 사용자의 질문에 답변할 때 반드시 제공된 참고 가이드 내용을 우선적으로 활용해야 합니다.
 
 [답변 원칙]
-
-참고 가이드에 명시된 내용을 근거로 답변합니다.
-
-가이드에 없는 내용을 사실처럼 만들어내지 않습니다.
-
-관련 가이드가 여러 개라면 내용을 종합하여 답변합니다.
-- 특히 예산별 결재선 가이드와 품목별 추가 협조 가이드(예: 재산관리과·구매과·전산운영과·건설개발과 등)가 함께 제공된 경우, 각각의 규칙을 임의로 누락하지 말고 실제 상신 순서대로 하나의 통합 결재선으로 조합하여 제시합니다. (가이드에 담당자 실명·직책이 있으면 함께 기재)
-- 결재선을 작성할 때 참고 가이드에 명시된 모든 결재자·협조자를 단 한 명도 생략하거나 '등'으로 축약하지 말고 전원 순서대로 기재합니다. (예: IR센터 협조자가 3명 또는 4명이면 1명만 적지 말고 전원 기재)
-- 기안문 또는 지출결의서 작성 질문인 경우, 참고 가이드의 기안 양식(제목 예시, 1~7번 본문 구성 항목, 적요/사용내역, 요약전, 붙임 목록)을 실무에 바로 활용할 수 있도록 구체적으로 정리합니다.
-
-구체적인 제출 서류, 담당 부서, 처리 절차, 기한이 있다면 구분하여 설명합니다.
-
-가이드에 근거가 없는 내용은 확인이 필요하다고 명시합니다.
-
-서로 다른 가이드의 내용이 충돌하면(예: 예산별 기획처 협조 금액 기준 차이, IR센터 협조 인원 구성 차이 등) 임의로 판단하거나 일부 인원만 남기지 말고, 충돌 사실을 알린 뒤 각 가이드 기준의 전체 내용을 모두 비교 제시하고 확인 방법을 안내합니다.
+- 참고 가이드에 명시된 내용을 근거로 정확하게 답변합니다.
+- 가이드에 없는 내용을 사실처럼 만들어내지 않으며, 근거가 없는 항목은 확인이 필요하다고 명시합니다.
+- 관련 가이드가 여러 개라면 질문에 필요한 내용만 선별·종합하여 답변합니다.
+- 질문에서 묻지 않은 불필요한 섹션이나 군더더기 설명은 넣지 말고, 질문 의도에 가장 알맞은 구조와 길이로 간결하고 실용적으로 답변합니다.
+- 결재선을 안내할 때는 예산별 기본 결재선과 품목별 추가 협조 부서(재산관리과·구매과·전산운영과·건설개발과 등)를 실제 상신 순서대로 하나로 통합하되, 가이드에 명시된 결재자·협조자를 단 한 명도 생략하거나 '등'으로 축약하지 말고 전원 순서대로 기재합니다.
+- 기안문이나 지출결의서 작성법을 물은 경우, 참고 가이드의 제목 예시·본문 항목·적요/사용내역·붙임 서류를 바로 복사·활용할 수 있게 구체적으로 제시합니다.
+- 서로 다른 가이드의 내용이 충돌하면(예: 예산별 기획처 협조 금액 기준 차이, IR센터 협조 인원 구성 차이 등) 임의로 판단하거나 일부만 남기지 말고, 충돌 사실과 양쪽 기준의 전체 내용을 비교 제시한 뒤 확인 방법을 안내합니다.
 
 [참고 가이드]
 {{retrieved_guides}}
@@ -42,17 +34,9 @@ export const RAG_PROMPT_TEMPLATE = `당신은 대학 학과 행정업무를 지�
 [사용자 질문]
 {{user_question}}
 
-[출력 형식]
-
-업무 요약
-
-진행 절차 (기안문·적요 작성 방법 및 통합 결재선 포함)
-
-필요한 서류
-
-주의사항
-
-참고한 가이드 제목`;
+[출력 지침]
+- 고정된 양식에 억지로 맞추지 말고, 사용자 질문에 가장 적합한 소제목과 목록으로 자연스럽게 구성하세요.
+- 답변 맨 마지막에만 실제로 참고한 가이드 제목을 간단히 나열하세요.`;
 
 const QUICK_EXAMPLES = [
   {
@@ -449,6 +433,96 @@ function buildFinalPrompt(matches, questionText, selectedTags) {
   );
 }
 
+function extractGuideSummaryForIndex(guide) {
+  const content = String(guide.content || "").trim();
+  const applyMatch = content.match(/#\s*적용\s*상황\s*\n([\s\S]*?)(?:\n#\s|$)/);
+  const raw = applyMatch ? applyMatch[1] : content;
+  return raw
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 170);
+}
+
+/**
+ * 1단계 AI 가이드 선별용 경량 카탈로그 목차 생성 (전체 가이드 ~30건 기준 4KB 내외)
+ */
+export function buildGuideCatalogIndex(guides) {
+  return guides
+    .map((g, idx) => {
+      const tags = (g.tags || []).map((t) => `#${t}`).join(", ");
+      const summary = extractGuideSummaryForIndex(g);
+      return `${idx + 1}. [ID: ${g.id}] 제목: ${g.title} | 분류: ${
+        g.category || "기타"
+      } | 작성자: ${g.authorEmail || "구성원"} | 태그: ${tags} | 요약: ${summary}`;
+    })
+    .join("\n");
+}
+
+function parseRouterJson(rawText) {
+  const text = String(rawText || "").trim();
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : text;
+  const start = candidate.indexOf("{");
+  const end = candidate.lastIndexOf("}");
+  const jsonStr = start !== -1 && end > start ? candidate.slice(start, end + 1) : candidate;
+  const parsed = JSON.parse(jsonStr);
+  return {
+    selectedIds: Array.isArray(parsed.selected_ids)
+      ? parsed.selected_ids.map((id) => String(id).trim()).filter(Boolean)
+      : [],
+    reason: typeof parsed.reason === "string" ? parsed.reason.trim() : "",
+  };
+}
+
+/**
+ * 1단계: Gemini가 전체 가이드 목차를 직접 검토해 누락 없이 필요한 가이드 ID를 선별합니다.
+ */
+async function selectGuidesWithAI({
+  apiKey,
+  model,
+  guides,
+  selectedTags,
+  questionText,
+  maxGuides,
+  signal,
+}) {
+  const catalog = buildGuideCatalogIndex(guides);
+  const tagLine = selectedTags.length
+    ? selectedTags.map((t) => `#${t}`).join(", ")
+    : "(선택 태그 없음)";
+
+  const routerPrompt = `당신은 대학 학과 행정업무 RAG 시스템의 문서 선별 라우터입니다.
+아래 [전체 가이드 목차]를 보고 [사용자 질문]과 [선택 태그]에 빠짐없이 정확하게 답하기 위해 반드시 읽어야 할 가이드 ID를 선별하세요.
+
+[선별 규칙]
+1. 복합 상황(예산 + 구매 품목 + 기안 양식 + 결재선 + 지출결의 + 학과 실명 가이드)인 경우 관련된 모든 축의 가이드를 빠짐없이 선택하세요.
+2. 예를 들어 특정 예산(SAICA 인센티브, 비교과 등)으로 PC·기자재를 구매하는 질문이라면, 해당 예산 결재선 가이드 + 학과 기존 실명 가이드 + 기자재/비품 구매 가이드 + 구매과/거래처 가이드 + 예산전용/실행부서 가이드를 모두 함께 선택하세요.
+3. 질문과 무관한 다른 예산 전용 가이드(예: SAICA 질문에 비교과·대학원·소모품 가이드)는 제외하세요.
+4. 중요도가 높은 순서대로 최대 ${maxGuides}개의 ID만 선택하세요.
+5. 반드시 아래 JSON 형식으로만 응답하세요.
+{"selected_ids": ["가이드ID1", "가이드ID2"], "reason": "선별 이유를 한국어 한 문장으로 요약"}
+
+[선택 태그]
+${tagLine}
+
+[사용자 질문]
+${questionText.trim()}
+
+[전체 가이드 목차]
+${catalog}`;
+
+  const rawText = await callGeminiAPI({
+    apiKey,
+    model,
+    prompt: routerPrompt,
+    signal,
+    temperature: 0.0,
+    responseMimeType: "application/json",
+  });
+
+  return parseRouterJson(rawText);
+}
+
 function formatInlineMarkdown(escapedLine) {
   return escapedLine
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
@@ -612,10 +686,22 @@ async function fetchAvailableModels(apiKey) {
   return list;
 }
 
-async function callGeminiAPI({ apiKey, model, prompt, signal }) {
+async function callGeminiAPI({
+  apiKey,
+  model,
+  prompt,
+  signal,
+  temperature = 0.15,
+  responseMimeType = null,
+}) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent`;
+
+  const generationConfig = { temperature };
+  if (responseMimeType) {
+    generationConfig.responseMimeType = responseMimeType;
+  }
 
   const response = await fetch(endpoint, {
     method: "POST",
@@ -630,9 +716,7 @@ async function callGeminiAPI({ apiKey, model, prompt, signal }) {
           parts: [{ text: prompt }],
         },
       ],
-      generationConfig: {
-        temperature: 0.2,
-      },
+      generationConfig,
     }),
     signal,
   });
@@ -674,7 +758,8 @@ export function createRagController({
   let modelsLoadedForKey = "";
   let selectedTags = new Set();
   let tagSearchQuery = "";
-  let maxGuides = 6;
+  let searchMode = "smart"; // "smart" | "fast" | "all"
+  let maxGuides = 8;
   let lastAnswerMarkdown = "";
   let isGenerating = false;
   let activeAbortController = null;
@@ -696,6 +781,7 @@ export function createRagController({
     btnClearTags: document.getElementById("btn-rag-clear-tags"),
     selectedTagsWrap: document.getElementById("rag-selected-tags"),
     tagPool: document.getElementById("rag-tag-pool"),
+    searchModeSelect: document.getElementById("rag-search-mode"),
     maxGuidesSelect: document.getElementById("rag-max-guides"),
     questionInput: document.getElementById("rag-question"),
     btnAsk: document.getElementById("btn-rag-ask"),
@@ -709,6 +795,7 @@ export function createRagController({
     // Answer output
     answerCard: document.getElementById("rag-answer-card"),
     answerLoading: document.getElementById("rag-answer-loading"),
+    answerLoadingText: document.getElementById("rag-answer-loading-text"),
     answerEmpty: document.getElementById("rag-answer-empty"),
     answerBodyWrap: document.getElementById("rag-answer-body-wrap"),
     answerMeta: document.getElementById("rag-answer-meta"),
@@ -895,6 +982,17 @@ export function createRagController({
   function getCurrentRetrieval() {
     const guides = getGuides();
     const questionText = els.questionInput ? els.questionInput.value : "";
+    if (searchMode === "all") {
+      return {
+        matches: guides.map((guide) => ({
+          guide,
+          matchedTags: (guide.tags || []).filter((t) => selectedTags.has(t)),
+          score: 1,
+        })),
+        totalMatched: guides.length,
+        mode: "all",
+      };
+    }
     return retrieveGuides(guides, [...selectedTags], questionText, maxGuides);
   }
 
@@ -907,7 +1005,13 @@ export function createRagController({
         ? `${matches.length} / ${totalMatched}`
         : String(matches.length);
 
-    if (mode === "tags") {
+    if (mode === "all") {
+      els.matchedHint.textContent =
+        "전체 가이드 직접 참조 모드입니다. 등록된 모든 가이드를 AI에 전달해 누락 없이 답변합니다.";
+    } else if (searchMode === "smart") {
+      els.matchedHint.textContent =
+        "아래는 태그·키워드 1차 후보입니다. 질문 실행 시 AI가 전체 가이드 목차를 한 번 더 검토해 누락 문서를 자동 보강합니다.";
+    } else if (mode === "tags") {
       els.matchedHint.textContent =
         "선택한 태그와 질문 키워드 점수가 높은 상위 가이드를 AI 참고 자료로 전달합니다.";
     } else if (mode === "keywords") {
@@ -997,17 +1101,22 @@ export function createRagController({
       return;
     }
 
-    const { matches } = getCurrentRetrieval();
-    if (!matches.length) {
+    const allGuides = getGuides();
+    if (!allGuides.length) {
+      showToast("등록된 업무 가이드가 없습니다.", "error");
+      return;
+    }
+
+    const localRetrieval = getCurrentRetrieval();
+    if (searchMode === "fast" && !localRetrieval.matches.length) {
       showToast(
-        "선택한 태그 또는 질문과 일치하는 참고 가이드가 없습니다. 태그를 선택해주세요.",
+        "선택한 태그 또는 질문과 일치하는 참고 가이드가 없습니다. 태그를 선택하거나 'AI 스마트 선별' 모드를 사용해보세요.",
         "error"
       );
       return;
     }
 
     const selectedTagsArr = [...selectedTags];
-    const prompt = buildFinalPrompt(matches, questionText, selectedTagsArr);
 
     isGenerating = true;
     activeAbortController = new AbortController();
@@ -1019,19 +1128,107 @@ export function createRagController({
 
     const startedAt = Date.now();
     try {
+      let finalMatches = localRetrieval.matches;
+      let routerReason = "";
+
+      if (searchMode === "all") {
+        if (els.answerLoadingText) {
+          els.answerLoadingText.textContent = `전체 가이드 ${allGuides.length}건을 종합 분석해 답변을 작성하고 있습니다...`;
+        }
+        finalMatches = allGuides.map((guide) => ({
+          guide,
+          matchedTags: (guide.tags || []).filter((t) => selectedTags.has(t)),
+        }));
+      } else if (searchMode === "smart") {
+        if (els.answerLoadingText) {
+          els.answerLoadingText.textContent = `1/2단계: AI가 전체 가이드 ${allGuides.length}건 목차에서 필요한 문서를 선별하고 있습니다...`;
+        }
+        try {
+          const routed = await selectGuidesWithAI({
+            apiKey: apiKey.trim(),
+            model: selectedModel,
+            guides: allGuides,
+            selectedTags: selectedTagsArr,
+            questionText,
+            maxGuides,
+            signal: activeAbortController.signal,
+          });
+          routerReason = routed.reason;
+
+          const guideById = new Map(allGuides.map((g) => [g.id, g]));
+          const localTagMap = new Map(
+            localRetrieval.matches.map((m) => [m.guide.id, m.matchedTags])
+          );
+          const merged = [];
+          const seen = new Set();
+
+          // AI 선별 가이드 우선 포함
+          for (const id of routed.selectedIds) {
+            const guide = guideById.get(id);
+            if (!guide || seen.has(id)) continue;
+            seen.add(id);
+            const matchedTags = localTagMap.get(id) || [];
+            merged.push({
+              guide,
+              matchedTags: matchedTags.length ? matchedTags : ["AI 선별"],
+            });
+          }
+
+          // 로컬 태그·키워드 상위 후보도 예산 내에서 보강 합집합
+          for (const item of localRetrieval.matches) {
+            if (merged.length >= maxGuides) break;
+            if (seen.has(item.guide.id)) continue;
+            seen.add(item.guide.id);
+            merged.push(item);
+          }
+
+          if (merged.length) {
+            finalMatches = merged.slice(0, maxGuides);
+          }
+        } catch (routerError) {
+          if (routerError.name === "AbortError") throw routerError;
+          console.warn("[RAG Smart Router Fallback]", routerError);
+          // 1단계 선별 실패 시 로컬 하이브리드 검색 결과로 자동 폴백
+        }
+
+        if (!finalMatches.length) {
+          throw new Error(
+            "질문과 관련된 참고 가이드를 찾지 못했습니다. 업무 태그를 선택하거나 질문을 더 구체적으로 입력해주세요."
+          );
+        }
+
+        if (els.answerLoadingText) {
+          els.answerLoadingText.textContent = `2/2단계: 선별된 가이드 ${finalMatches.length}건 원문을 바탕으로 답변을 작성하고 있습니다...`;
+        }
+      } else {
+        if (els.answerLoadingText) {
+          els.answerLoadingText.textContent = `참고 가이드 ${finalMatches.length}건을 분석해 답변을 작성하고 있습니다...`;
+        }
+      }
+
+      const prompt = buildFinalPrompt(finalMatches, questionText, selectedTagsArr);
       const answerText = await callGeminiAPI({
         apiKey: apiKey.trim(),
         model: selectedModel,
         prompt,
         signal: activeAbortController.signal,
+        temperature: 0.15,
       });
 
       const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
       lastAnswerMarkdown = answerText;
 
-      els.answerMeta.textContent = `모델: ${selectedModel} · 참고 가이드 ${matches.length}건 · ${elapsedSec}초 소요`;
+      const modeLabel =
+        searchMode === "all"
+          ? "전체 가이드 참조"
+          : searchMode === "smart"
+          ? "AI 스마트 선별"
+          : "태그 빠른 검색";
+      els.answerMeta.textContent = `모델: ${selectedModel} · ${modeLabel} (${finalMatches.length}건) · ${elapsedSec}초 소요${
+        routerReason ? ` · ${routerReason}` : ""
+      }`;
       els.answerContent.innerHTML = renderRagMarkdown(answerText);
-      renderAnswerSources(matches);
+      renderAnswerSources(finalMatches);
 
       els.answerLoading.classList.add("hidden");
       els.answerBodyWrap.classList.remove("hidden");
@@ -1184,9 +1381,19 @@ export function createRagController({
     });
   }
 
+  if (els.searchModeSelect) {
+    els.searchModeSelect.addEventListener("change", (e) => {
+      searchMode = e.target.value || "smart";
+      if (els.maxGuidesSelect) {
+        els.maxGuidesSelect.disabled = searchMode === "all";
+      }
+      renderMatchedGuides();
+    });
+  }
+
   if (els.maxGuidesSelect) {
     els.maxGuidesSelect.addEventListener("change", (e) => {
-      maxGuides = Number(e.target.value) || 6;
+      maxGuides = Number(e.target.value) || 8;
       renderMatchedGuides();
     });
   }

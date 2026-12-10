@@ -6,11 +6,11 @@ import {
   isMasterEmail,
   subscribeUserRole,
   syncUserProfile,
-} from "./admin.js?v=20261210-2";
-import { initAuth } from "./auth.js?v=20261210-2";
-import { createGuidesController } from "./guides.js?v=20261210-2";
-import { createRagController } from "./rag.js?v=20261210-2";
-import { createTasksController } from "./tasks.js?v=20261210-2";
+} from "./admin.js?v=20261210-4";
+import { initAuth } from "./auth.js?v=20261210-4";
+import { createGuidesController } from "./guides.js?v=20261210-4";
+import { createRagController } from "./rag.js?v=20261210-4";
+import { createTasksController } from "./tasks.js?v=20261210-4";
 
 const toastContainer = document.getElementById("toast-container");
 const navTasksBtn = document.getElementById("nav-tasks");

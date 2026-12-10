@@ -10,7 +10,7 @@ import {
   updateDoc,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db } from "./firebase-config.js";
-import { canManageGuides } from "./admin.js?v=20261210-2";
+import { canManageGuides } from "./admin.js?v=20261210-4";
 import {
   escapeHtml,
   parseTags,

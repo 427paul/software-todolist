@@ -8,7 +8,7 @@
     rel="stylesheet"
     href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css"
   />
-  <link rel="stylesheet" href="css/style.css?v=20261210-2" />
+  <link rel="stylesheet" href="css/style.css?v=20261210-4" />
   <!-- FullCalendar v6 Global Bundle & Korean Locale (CDN) -->
   <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales/ko.global.min.js" defer></script>
@@ -387,11 +387,17 @@
 
               <div class="rag-submit-bar">
                 <div class="rag-topk-wrap">
-                  <label for="rag-max-guides" class="meta-subtle">최대 참고 가이드</label>
+                  <label for="rag-search-mode" class="meta-subtle">검색 방식</label>
+                  <select id="rag-search-mode" class="input-control rag-topk-select" aria-label="RAG 검색 방식">
+                    <option value="smart" selected>AI 스마트 선별 + 태그 (추천)</option>
+                    <option value="all">전체 가이드 직접 참조 (PDF급)</option>
+                    <option value="fast">태그·키워드 빠른 검색 (1회 호출)</option>
+                  </select>
+                  <label for="rag-max-guides" class="meta-subtle">최대</label>
                   <select id="rag-max-guides" class="input-control rag-topk-select" aria-label="최대 참고 가이드 수">
-                    <option value="4">4건</option>
-                    <option value="6" selected>6건 (추천)</option>
-                    <option value="8">8건</option>
+                    <option value="6">6건</option>
+                    <option value="8" selected>8건</option>
+                    <option value="12">12건</option>
                   </select>
                 </div>
                 <div class="rag-submit-actions">
@@ -421,14 +427,14 @@
             <div class="panel-header">
               <div>
                 <h3 class="panel-title">AI 업무 답변</h3>
-                <p id="rag-answer-meta" class="panel-desc">참고 가이드에 근거하여 업무 요약·진행 절차·필요한 서류·주의사항을 제공합니다.</p>
+                <p id="rag-answer-meta" class="panel-desc">참고 가이드에 근거하여 질문에 꼭 필요한 핵심 절차·결재선·서류 등을 정리해 제공합니다.</p>
               </div>
               <button id="btn-rag-copy-answer" type="button" class="btn btn-outline btn-sm">답변 복사</button>
             </div>
 
             <div id="rag-answer-loading" class="rag-loading hidden" aria-live="polite">
               <div class="spinner"></div>
-              <p>참고 가이드를 분석해 답변을 작성하고 있습니다...</p>
+              <p id="rag-answer-loading-text">참고 가이드를 분석해 답변을 작성하고 있습니다...</p>
             </div>
 
             <div id="rag-answer-empty" class="empty-state">
@@ -776,6 +782,6 @@
   </div>
 
   <!-- ES Module 진입점 -->
-  <script type="module" src="js/app.js?v=20261210-2"></script>
+  <script type="module" src="js/app.js?v=20261210-4"></script>
 </body>
 </html>
