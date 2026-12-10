@@ -1,0 +1,231 @@
+// 앱 진입점: 인증, 권한 동기화, 탭 전환, 모달 제어, 업무/가이드/관리자 모듈 연동
+
+import {
+  createAdminController,
+  getRoleLabel,
+  isMasterEmail,
+  subscribeUserRole,
+  syncUserProfile,
+} from "./admin.js";
+import { initAuth } from "./auth.js";
+import { createGuidesController } from "./guides.js";
+import { createTasksController } from "./tasks.js";
+
+const toastContainer = document.getElementById("toast-container");
+const navTasksBtn = document.getElementById("nav-tasks");
+const navGuidesBtn = document.getElementById("nav-guides");
+const navAdminBtn = document.getElementById("nav-admin");
+const sectionTasks = document.getElementById("section-tasks");
+const sectionGuides = document.getElementById("section-guides");
+const sectionAdmin = document.getElementById("section-admin");
+const userRoleBadge = document.getElementById("user-role-badge");
+const btnLoadSample = document.getElementById("btn-load-sample");
+
+let currentUser = null;
+let currentUserRole = "member";
+let unsubscribeRole = null;
+
+function showToast(message, type = "info") {
+  const toast = document.createElement("div");
+  toast.className = `toast${type === "success" ? " toast-success" : ""}${
+    type === "error" ? " toast-error" : ""
+  }`;
+  toast.textContent = message;
+  toastContainer.appendChild(toast);
+
+  setTimeout(() => {
+    toast.remove();
+  }, 3200);
+}
+
+function openModal(modalId) {
+  const modal = document.getElementById(modalId);
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  document.body.style.overflow = "hidden";
+}
+
+function closeModal(modalId) {
+  const modal = document.getElementById(modalId);
+  if (!modal) return;
+  modal.classList.add("hidden");
+
+  const anyOpen = document.querySelector(".modal-backdrop:not(.hidden)");
+  if (!anyOpen) {
+    document.body.style.overflow = "";
+  }
+}
+
+function switchSection(section) {
+  const target =
+    section === "admin" && currentUserRole !== "master" ? "tasks" : section;
+  const isTasks = target === "tasks";
+  const isGuides = target === "guides";
+  const isAdmin = target === "admin";
+
+  navTasksBtn.classList.toggle("active", isTasks);
+  navGuidesBtn.classList.toggle("active", isGuides);
+  if (navAdminBtn) navAdminBtn.classList.toggle("active", isAdmin);
+
+  sectionTasks.classList.toggle("hidden", !isTasks);
+  sectionGuides.classList.toggle("hidden", !isGuides);
+  if (sectionAdmin) sectionAdmin.classList.toggle("hidden", !isAdmin);
+
+  if (isTasks) {
+    tasksController.updateCalendarSize();
+  }
+}
+
+function applyUserRole(role) {
+  currentUserRole = role || "member";
+  const isMaster = currentUserRole === "master";
+
+  if (navAdminBtn) {
+    navAdminBtn.classList.toggle("hidden", !isMaster);
+  }
+
+  if (userRoleBadge) {
+    if (currentUserRole === "master" || currentUserRole === "manager") {
+      userRoleBadge.textContent = getRoleLabel(currentUserRole);
+      userRoleBadge.className = `badge badge-role-${currentUserRole}`;
+      userRoleBadge.classList.remove("hidden");
+    } else {
+      userRoleBadge.textContent = "";
+      userRoleBadge.className = "badge hidden";
+    }
+  }
+
+  if (guidesController) {
+    guidesController.setUserRole(currentUserRole);
+  }
+
+  if (!isMaster && sectionAdmin && !sectionAdmin.classList.contains("hidden")) {
+    switchSection("tasks");
+  }
+}
+
+// 모달 닫기 버튼 / 배경 클릭 / ESC 키 공통 처리
+document.addEventListener("click", (event) => {
+  const closeBtn = event.target.closest("[data-close-modal]");
+  if (closeBtn) {
+    closeModal(closeBtn.dataset.closeModal);
+    return;
+  }
+
+  if (event.target.classList.contains("modal-backdrop")) {
+    closeModal(event.target.id);
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  const openModals = document.querySelectorAll(".modal-backdrop:not(.hidden)");
+  if (openModals.length) {
+    closeModal(openModals[openModals.length - 1].id);
+  }
+});
+
+// 업무, 가이드, 마스터 권한 관리 컨트롤러 초기화 (상호 참조 연결)
+let tasksController = null;
+let guidesController = null;
+const adminController = createAdminController({ showToast });
+
+guidesController = createGuidesController({
+  showToast,
+  openModal,
+  closeModal,
+  getTasks: () => (tasksController ? tasksController.getTasks() : []),
+  onOpenTaskDetail: (taskId) => {
+    switchSection("tasks");
+    tasksController.openDetailModal(taskId);
+  },
+  onGuidesChanged: () => {
+    if (tasksController) tasksController.refreshUI();
+  },
+});
+
+tasksController = createTasksController({
+  showToast,
+  openModal,
+  closeModal,
+  findGuidesByTags: (tags) => guidesController.findGuidesByTags(tags),
+  getAllGuideTags: () => guidesController.getAllGuideTags(),
+  onOpenGuideDetail: (guideId) => {
+    guidesController.openDetailModal(guideId);
+  },
+  onCreateGuideWithTags: (presetTags) => {
+    guidesController.openCreateModal(presetTags);
+  },
+  onTasksChanged: () => {
+    guidesController.refreshUI();
+  },
+});
+
+// 상단 섹션 탭 이벤트
+navTasksBtn.addEventListener("click", () => switchSection("tasks"));
+navGuidesBtn.addEventListener("click", () => switchSection("guides"));
+if (navAdminBtn) {
+  navAdminBtn.addEventListener("click", () => switchSection("admin"));
+}
+
+// 학과 샘플 데이터 원클릭 추가
+btnLoadSample.addEventListener("click", async () => {
+  if (!currentUser) return;
+  if (
+    !window.confirm(
+      "학과 업무 예시 4건과 공유 업무 가이드 예시 3건을 추가하시겠습니까?"
+    )
+  ) {
+    return;
+  }
+
+  btnLoadSample.disabled = true;
+  try {
+    await Promise.all([
+      guidesController.seedSampleGuides(currentUser.uid, currentUser.email || ""),
+      tasksController.seedSampleTasks(currentUser.uid),
+    ]);
+    showToast("샘플 학과 업무와 가이드가 추가되었습니다.", "success");
+  } catch (error) {
+    console.error("[Seed Sample Error]", error);
+    showToast("샘플 데이터 추가 중 오류가 발생했습니다.", "error");
+  } finally {
+    btnLoadSample.disabled = false;
+  }
+});
+
+// 인증 초기화
+initAuth({
+  showToast,
+  onUserChange: (user) => {
+    if (unsubscribeRole) {
+      unsubscribeRole();
+      unsubscribeRole = null;
+    }
+
+    currentUser = user;
+    if (user) {
+      const initialRole = isMasterEmail(user.email) ? "master" : "member";
+      applyUserRole(initialRole);
+      syncUserProfile(user);
+
+      guidesController.subscribe(user.uid, user.email || "", initialRole);
+      tasksController.subscribe(user.uid);
+      if (isMasterEmail(user.email)) {
+        adminController.subscribe(user);
+      } else {
+        adminController.unsubscribe();
+      }
+
+      unsubscribeRole = subscribeUserRole(user, (role) => {
+        applyUserRole(role);
+      });
+      switchSection("tasks");
+    } else {
+      applyUserRole("member");
+      guidesController.unsubscribe();
+      tasksController.unsubscribe();
+      adminController.unsubscribe();
+    }
+  },
+});

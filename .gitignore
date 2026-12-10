@@ -1,0 +1,25 @@
+# Firebase CLI cache & debug logs
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+pubsub-debug.log*
+
+# Service account keys & environment secrets (NEVER commit)
+.env
+.env.*
+*firebase-adminsdk*.json
+service-account*.json
+serviceAccount*.json
+credentials*.json
+
+# Node & misc logs
+node_modules/
+npm.txt
+npm-debug.log*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

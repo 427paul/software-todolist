@@ -1,0 +1,102 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function hasAuthEmail() {
+      return request.auth != null
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.size() > 0;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isMaster() {
+      return hasAuthEmail() && authEmailLower() == '0427paul@gmail.com';
+    }
+
+    function isManagerByUid() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'manager';
+    }
+
+    function isManagerByEmail() {
+      return hasAuthEmail()
+        && exists(/databases/$(database)/documents/manager_emails/$(authEmailLower()));
+    }
+
+    function isGuideAdmin() {
+      return isMaster() || isManagerByUid() || isManagerByEmail();
+    }
+
+    // 사용자 프로필 및 권한 컬렉션 (마스터는 전체 조회 및 권한 부여/회수 가능)
+    match /users/{userId} {
+      allow get: if isMaster()
+        || (request.auth != null && request.auth.uid == userId);
+      allow list: if isMaster();
+
+      allow create: if isMaster()
+        || (request.auth != null
+            && request.auth.uid == userId
+            && request.resource.data.uid == request.auth.uid
+            && hasAuthEmail()
+            && request.resource.data.email is string
+            && request.resource.data.emailLower is string
+            && request.resource.data.emailLower == authEmailLower()
+            && request.resource.data.role == 'member');
+
+      allow update: if isMaster()
+        || (request.auth != null
+            && request.auth.uid == userId
+            && request.resource.data.uid == resource.data.uid
+            && request.resource.data.role == resource.data.role
+            && hasAuthEmail()
+            && request.resource.data.emailLower == authEmailLower());
+
+      allow delete: if false;
+    }
+
+    // 이메일 기준 매니저 사전 지정 컬렉션 (아직 재로그인하지 않은 기존 가입자 지원)
+    match /manager_emails/{emailLower} {
+      allow get: if isMaster()
+        || (hasAuthEmail() && authEmailLower() == emailLower);
+      allow list, create, update, delete: if isMaster();
+    }
+
+    // 사용자별 학과 업무 컬렉션 (uid 기반 격리)
+    match /tasks/{taskId} {
+      allow read, delete: if request.auth != null
+        && request.auth.uid == resource.data.uid;
+      allow create: if request.auth != null
+        && request.auth.uid == request.resource.data.uid;
+      allow update: if request.auth != null
+        && request.auth.uid == resource.data.uid
+        && request.auth.uid == request.resource.data.uid;
+    }
+
+    // 공유 업무 가이드 컬렉션 (전체 열람 가능, 작성자 또는 마스터/매니저가 수정·삭제 가능)
+    match /guides/{guideId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.auth.uid == request.resource.data.uid;
+      allow update: if request.auth != null
+        && (
+          (request.auth.uid == resource.data.uid
+            && request.auth.uid == request.resource.data.uid)
+          || (isGuideAdmin()
+            && (!('uid' in resource.data)
+              || request.resource.data.uid == resource.data.uid))
+        );
+      allow delete: if request.auth != null
+        && (request.auth.uid == resource.data.uid || isGuideAdmin());
+    }
+
+    // 명시되지 않은 경로는 모두 차단
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

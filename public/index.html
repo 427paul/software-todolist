@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>학과 업무 매니저 — 캘린더 · 업무 리스트 · 업무 가이드</title>
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css"
+  />
+  <link rel="stylesheet" href="css/style.css" />
+  <!-- FullCalendar v6 Global Bundle & Korean Locale (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales/ko.global.min.js" defer></script>
+</head>
+<body>
+  <!-- 초기 인증 확인 로딩 오버레이 -->
+  <div id="loading-overlay" class="loading-overlay" aria-live="polite">
+    <div class="spinner"></div>
+    <p>불러오는 중...</p>
+  </div>
+
+  <!-- Firebase 미설정 안내 배너 -->
+  <div id="config-warning" class="config-warning hidden" role="alert">
+    <strong>Firebase 설정이 필요합니다.</strong>
+    <code>public/js/firebase-config.js</code> 파일에 Firebase 콘솔에서 발급받은 설정값을 입력한 뒤 새로고침하세요.
+    자세한 방법은 <code>README.md</code>를 참고하세요.
+  </div>
+
+  <!-- 토스트 알림 영역 -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- ==================== 로그인 / 회원가입 화면 ==================== -->
+  <section id="auth-view" class="auth-view hidden">
+    <div class="auth-card">
+      <div class="auth-header">
+        <div class="brand-badge" aria-hidden="true">학</div>
+        <h1>학과 업무 매니저</h1>
+        <p class="auth-subtitle">캘린더 · 업무 리스트 · 태그 기반 업무 가이드를 한 곳에서 관리하세요.</p>
+      </div>
+
+      <div class="auth-tabs" role="tablist">
+        <button id="tab-login" type="button" class="auth-tab active" role="tab" aria-selected="true">
+          로그인
+        </button>
+        <button id="tab-signup" type="button" class="auth-tab" role="tab" aria-selected="false">
+          회원가입
+        </button>
+      </div>
+
+      <form id="auth-form" class="auth-form" novalidate>
+        <div class="form-group">
+          <label for="auth-email">이메일</label>
+          <input
+            id="auth-email"
+            type="email"
+            placeholder="example@university.ac.kr"
+            autocomplete="email"
+            required
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="auth-password">비밀번호</label>
+          <input
+            id="auth-password"
+            type="password"
+            placeholder="6자 이상 입력"
+            autocomplete="current-password"
+            minlength="6"
+            required
+          />
+        </div>
+
+        <div id="auth-password-confirm-group" class="form-group hidden">
+          <label for="auth-password-confirm">비밀번호 확인</label>
+          <input
+            id="auth-password-confirm"
+            type="password"
+            placeholder="비밀번호를 다시 입력"
+            autocomplete="new-password"
+            minlength="6"
+          />
+        </div>
+
+        <div id="auth-error" class="form-error hidden" role="alert"></div>
+
+        <button id="auth-submit-btn" type="submit" class="btn btn-primary btn-full">
+          로그인
+        </button>
+      </form>
+
+      <p class="auth-footnote">
+        업무 일정은 계정(<code>uid</code>)별로 안전하게 분리 저장되며, 업무 가이드는 가입한 모든 구성원과 공유됩니다.
+      </p>
+    </div>
+  </section>
+
+  <!-- ==================== 메인 앱 화면 ==================== -->
+  <div id="app-view" class="app-view hidden">
+    <!-- 상단 내비게이션 -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-left">
+          <div class="brand">
+            <span class="brand-badge small" aria-hidden="true">학</span>
+            <span class="brand-name">학과 업무 매니저</span>
+          </div>
+
+          <nav class="main-nav" aria-label="주요 메뉴">
+            <button id="nav-tasks" type="button" class="nav-btn active" data-section="tasks">
+              업무 관리
+            </button>
+            <button id="nav-guides" type="button" class="nav-btn" data-section="guides">
+              업무 가이드
+            </button>
+            <button id="nav-admin" type="button" class="nav-btn hidden" data-section="admin">
+              계정/권한 관리
+            </button>
+          </nav>
+        </div>
+
+        <div class="topbar-right">
+          <button id="btn-load-sample" type="button" class="btn btn-ghost btn-sm" title="학과 업무 및 가이드 예시 데이터를 추가합니다">
+            샘플 추가
+          </button>
+          <div class="user-identity">
+            <span id="user-role-badge" class="badge hidden"></span>
+            <span id="user-email" class="user-email"></span>
+          </div>
+          <button id="btn-logout" type="button" class="btn btn-outline btn-sm">로그아웃</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-container">
+      <!-- ========== 1. 업무 캘린더 & 리스트 섹션 ========== -->
+      <section id="section-tasks" class="content-section">
+        <!-- 요약 통계 카드 -->
+        <div class="stats-grid" aria-label="업무 요약">
+          <div class="stat-card">
+            <span class="stat-label">전체 업무</span>
+            <strong id="stat-total" class="stat-value">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">예정</span>
+            <strong id="stat-todo" class="stat-value text-slate">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">진행 중</span>
+            <strong id="stat-in-progress" class="stat-value text-blue">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">완료</span>
+            <strong id="stat-done" class="stat-value text-green">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">7일 이내 마감</span>
+            <strong id="stat-upcoming" class="stat-value text-amber">0</strong>
+          </div>
+        </div>
+
+        <!-- 업무 툴바 -->
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <div class="segmented-control" role="group" aria-label="보기 방식">
+              <button id="view-both" type="button" class="seg-btn active" data-view="both">분할</button>
+              <button id="view-calendar" type="button" class="seg-btn" data-view="calendar">캘린더</button>
+              <button id="view-list" type="button" class="seg-btn" data-view="list">리스트</button>
+            </div>
+          </div>
+
+          <div class="toolbar-group toolbar-filters">
+            <input
+              id="task-search"
+              type="search"
+              class="input-control search-input"
+              placeholder="업무 제목, 내용, 태그 검색..."
+              aria-label="업무 검색"
+            />
+            <select id="task-status-filter" class="input-control" aria-label="상태 필터">
+              <option value="all">전체 상태</option>
+              <option value="todo">예정</option>
+              <option value="in_progress">진행 중</option>
+              <option value="done">완료</option>
+            </select>
+            <select id="task-tag-filter" class="input-control" aria-label="태그 필터">
+              <option value="all">전체 태그</option>
+            </select>
+            <select id="task-sort" class="input-control" aria-label="정렬 기준">
+              <option value="dueDateAsc">마감일 빠른순</option>
+              <option value="dueDateDesc">마감일 늦은순</option>
+              <option value="priorityDesc">우선순위 높은순</option>
+            </select>
+            <button id="btn-add-task" type="button" class="btn btn-primary">+ 새 업무</button>
+          </div>
+        </div>
+
+        <!-- 빠른 태그 필터 칩 -->
+        <div id="task-tag-chips" class="tag-filter-bar" aria-label="태그 빠른 필터"></div>
+
+        <!-- 캘린더 + 리스트 워크스페이스 -->
+        <div id="tasks-workspace" class="tasks-workspace layout-both">
+          <!-- 캘린더 패널 -->
+          <div id="calendar-panel" class="panel calendar-panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">업무 캘린더</h2>
+                <p class="panel-desc">일정을 클릭해 상세 정보와 연동 가이드를 확인하고, 날짜를 클릭해 새 업무를 추가하세요.</p>
+              </div>
+              <div class="calendar-legend">
+                <span class="legend-item"><i class="dot dot-todo"></i>예정</span>
+                <span class="legend-item"><i class="dot dot-progress"></i>진행 중</span>
+                <span class="legend-item"><i class="dot dot-done"></i>완료</span>
+                <span class="legend-item"><i class="dot dot-high"></i>높음</span>
+              </div>
+            </div>
+            <div id="calendar" class="calendar-mount"></div>
+          </div>
+
+          <!-- 리스트 패널 -->
+          <div id="list-panel" class="panel list-panel">
+            <div class="panel-header">
+              <h2 class="panel-title">업무 리스트 <span id="task-list-count" class="count-pill">0</span></h2>
+            </div>
+            <div id="task-list" class="task-list"></div>
+            <div id="task-empty-state" class="empty-state hidden">
+              <p class="empty-title">표시할 학과 업무가 없습니다.</p>
+              <p class="empty-desc">새 업무를 등록하거나 상단의 <strong>샘플 추가</strong> 버튼으로 예시를 확인해보세요.</p>
+              <button id="btn-empty-add-task" type="button" class="btn btn-primary btn-sm">+ 첫 업무 등록하기</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== 2. 업무 가이드 섹션 ========== -->
+      <section id="section-guides" class="content-section hidden">
+        <div class="section-intro">
+          <div>
+            <h2>업무 가이드</h2>
+            <p>학과 업무별 처리 절차와 주의사항을 태그와 함께 공유하세요. 가입한 모든 구성원이 열람할 수 있으며, 수정·삭제는 작성자 또는 관리자(마스터·매니저)가 할 수 있습니다.</p>
+          </div>
+          <button id="btn-add-guide" type="button" class="btn btn-primary">+ 새 가이드</button>
+        </div>
+
+        <div class="toolbar">
+          <div class="toolbar-group toolbar-filters">
+            <input
+              id="guide-search"
+              type="search"
+              class="input-control search-input"
+              placeholder="제목, 본문, 태그 검색 (쉼표로 다중 태그: 예: 지출결의서, 법인카드)"
+              aria-label="가이드 검색"
+            />
+            <select id="guide-category-filter" class="input-control" aria-label="카테고리 필터">
+              <option value="all">전체 분류</option>
+              <option value="학사">학사</option>
+              <option value="장학">장학</option>
+              <option value="예산/행정">예산/행정</option>
+              <option value="입시/홍보">입시/홍보</option>
+              <option value="행사/세미나">행사/세미나</option>
+              <option value="기타">기타</option>
+            </select>
+            <select id="guide-tag-filter" class="input-control" aria-label="가이드 태그 필터">
+              <option value="all">전체 태그</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="guide-tag-chips" class="tag-filter-bar" aria-label="가이드 태그 빠른 필터"></div>
+
+        <div id="guide-list" class="guide-grid"></div>
+        <div id="guide-empty-state" class="empty-state hidden">
+          <p class="empty-title">등록된 업무 가이드가 없습니다.</p>
+          <p class="empty-desc">자주 반복되는 학과 업무 매뉴얼을 작성하고 태그를 연결해보세요.</p>
+          <button id="btn-empty-add-guide" type="button" class="btn btn-primary btn-sm">+ 첫 가이드 작성하기</button>
+        </div>
+      </section>
+
+      <!-- ========== 3. 마스터 전용 계정 / 권한 관리 섹션 ========== -->
+      <section id="section-admin" class="content-section hidden">
+        <div class="section-intro">
+          <div>
+            <h2>계정 / 권한 관리</h2>
+            <p>가입된 계정을 검색·조회하고, 다른 구성원의 업무 가이드를 수정·삭제할 수 있는 <strong>매니저</strong> 권한을 부여하거나 회수합니다.</p>
+          </div>
+        </div>
+
+        <!-- 계정 요약 통계 -->
+        <div class="stats-grid admin-stats-grid" aria-label="계정 현황">
+          <div class="stat-card">
+            <span class="stat-label">전체 계정</span>
+            <strong id="admin-stat-total" class="stat-value">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">마스터</span>
+            <strong id="admin-stat-master" class="stat-value text-purple">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">매니저</span>
+            <strong id="admin-stat-manager" class="stat-value text-blue">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">일반 회원</span>
+            <strong id="admin-stat-member" class="stat-value text-slate">0</strong>
+          </div>
+        </div>
+
+        <!-- 이메일로 매니저 사전 지정 (미접속 기존 가입자 지원) -->
+        <div class="panel admin-preassign-panel">
+          <div class="panel-header admin-preassign-header">
+            <div>
+              <h3 class="panel-title">이메일로 매니저 지정</h3>
+              <p class="panel-desc">아직 재로그인하지 않아 아래 목록에 보이지 않는 기존 가입자도 이메일로 미리 매니저 권한을 지정할 수 있습니다.</p>
+            </div>
+          </div>
+          <form id="admin-preassign-form" class="admin-preassign-form" novalidate>
+            <input
+              id="admin-preassign-email"
+              type="email"
+              class="input-control"
+              placeholder="매니저로 지정할 이메일 주소 입력 (예: member@university.ac.kr)"
+              aria-label="매니저 사전 지정 이메일"
+              required
+            />
+            <button id="admin-preassign-btn" type="submit" class="btn btn-primary">
+              매니저 지정
+            </button>
+          </form>
+        </div>
+
+        <!-- 계정 검색 및 권한 필터 -->
+        <div class="toolbar">
+          <div class="toolbar-group toolbar-filters">
+            <input
+              id="admin-user-search"
+              type="search"
+              class="input-control search-input"
+              placeholder="이메일, UID, 권한으로 계정 검색..."
+              aria-label="계정 검색"
+            />
+            <select id="admin-role-filter" class="input-control" aria-label="권한 필터">
+              <option value="all">전체 권한</option>
+              <option value="master">마스터</option>
+              <option value="manager">매니저</option>
+              <option value="member">일반 회원</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- 계정 목록 패널 -->
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h3 class="panel-title">가입 계정 목록 <span id="admin-user-count" class="count-pill">0</span></h3>
+              <p class="panel-desc">회원가입 또는 로그인한 계정이 자동으로 동기화되어 표시됩니다.</p>
+            </div>
+          </div>
+          <div id="admin-user-list" class="user-list"></div>
+          <div id="admin-user-empty" class="empty-state hidden">
+            <p class="empty-title">조건에 맞는 계정이 없습니다.</p>
+            <p class="empty-desc">검색어 또는 권한 필터를 변경해보세요.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================== 모달 1: 업무 등록 / 수정 ==================== -->
+  <div id="task-form-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="task-form-title">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <h3 id="task-form-title">새 업무 등록</h3>
+        <button type="button" class="icon-btn" data-close-modal="task-form-modal" aria-label="닫기">&times;</button>
+      </div>
+
+      <form id="task-form" class="modal-body">
+        <input id="task-id" type="hidden" />
+
+        <div class="form-group">
+          <label for="task-title">업무 제목 <span class="req">*</span></label>
+          <input id="task-title" type="text" placeholder="예: 1학기 국가장학금 학과 추천 명단 제출" required />
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="task-start-date">시작일 (선택)</label>
+            <input id="task-start-date" type="date" />
+          </div>
+          <div class="form-group">
+            <label for="task-due-date">마감일 <span class="req">*</span></label>
+            <input id="task-due-date" type="date" required />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="task-status">진행 상태</label>
+            <select id="task-status">
+              <option value="todo">예정</option>
+              <option value="in_progress">진행 중</option>
+              <option value="done">완료</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="task-priority">우선순위</label>
+            <select id="task-priority">
+              <option value="low">낮음</option>
+              <option value="medium" selected>보통</option>
+              <option value="high">높음</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="task-tags">태그 (쉼표로 구분 — 동일 태그의 업무 가이드와 자동 연동)</label>
+          <input id="task-tags" type="text" placeholder="예: 장학금, 학사, 제출서류" />
+          <div id="task-tag-suggestions" class="tag-suggestions"></div>
+        </div>
+
+        <div class="form-group">
+          <label for="task-description">상세 내용 / 메모</label>
+          <textarea
+            id="task-description"
+            rows="10"
+            placeholder="# 진행 절차&#10;1. 제출 서류 및 대상자 확인&#10;2. 담당자 검토 후 결재 요청&#10;&#10;# 참고 사항&#10;- 제출처, 담당자, 준비 서류 등 업무 메모를 입력하세요."
+          ></textarea>
+          <p class="field-hint"><code># 소제목</code>, <code>1. 번호 목록</code>, <code>- 항목</code> 형식을 자동으로 깔끔하게 표시합니다.</p>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="task-form-modal">취소</button>
+          <button id="task-form-submit" type="submit" class="btn btn-primary">저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 모달 2: 업무 상세 보기 + 연동 가이드 ==================== -->
+  <div id="task-detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="task-detail-title">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <div>
+          <div id="task-detail-badges" class="badge-row"></div>
+          <h3 id="task-detail-title" class="detail-title"></h3>
+        </div>
+        <button type="button" class="icon-btn" data-close-modal="task-detail-modal" aria-label="닫기">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="detail-meta">
+          <span class="meta-label">일정</span>
+          <span id="task-detail-dates"></span>
+        </div>
+
+        <div class="detail-meta">
+          <span class="meta-label">태그</span>
+          <div id="task-detail-tags" class="tag-list"></div>
+        </div>
+
+        <div class="detail-box">
+          <h4>업무 내용</h4>
+          <div id="task-detail-description" class="formatted-content"></div>
+        </div>
+
+        <div class="related-panel">
+          <div class="related-header">
+            <h4>연동된 업무 가이드 <span id="task-related-guides-count" class="count-pill">0</span></h4>
+            <button id="btn-create-guide-from-task" type="button" class="btn btn-ghost btn-sm">
+              + 이 태그로 가이드 작성
+            </button>
+          </div>
+          <div id="task-related-guides" class="related-list"></div>
+        </div>
+      </div>
+
+      <div class="modal-footer modal-footer-between">
+        <button id="btn-task-toggle-done" type="button" class="btn btn-success-outline">완료 처리</button>
+        <div class="footer-actions">
+          <button id="btn-task-edit" type="button" class="btn btn-outline">수정</button>
+          <button id="btn-task-delete" type="button" class="btn btn-danger-outline">삭제</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 모달 3: 업무 가이드 작성 / 수정 ==================== -->
+  <div id="guide-form-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="guide-form-title">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <h3 id="guide-form-title">새 업무 가이드 작성</h3>
+        <button type="button" class="icon-btn" data-close-modal="guide-form-modal" aria-label="닫기">&times;</button>
+      </div>
+
+      <form id="guide-form" class="modal-body">
+        <input id="guide-id" type="hidden" />
+
+        <div class="form-row">
+          <div class="form-group flex-2">
+            <label for="guide-title">가이드 제목 <span class="req">*</span></label>
+            <input id="guide-title" type="text" placeholder="예: 국가장학금 학과 추천 및 심사 매뉴얼" required />
+          </div>
+          <div class="form-group flex-1">
+            <label for="guide-category">분류</label>
+            <select id="guide-category">
+              <option value="학사">학사</option>
+              <option value="장학">장학</option>
+              <option value="예산/행정">예산/행정</option>
+              <option value="입시/홍보">입시/홍보</option>
+              <option value="행사/세미나">행사/세미나</option>
+              <option value="기타">기타</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="guide-tags">연동 태그 (쉼표로 구분) <span class="req">*</span></label>
+          <input id="guide-tags" type="text" placeholder="예: 장학금, 국가장학, 학생지원처" required />
+          <div id="guide-tag-suggestions" class="tag-suggestions"></div>
+        </div>
+
+        <div class="form-group">
+          <label for="guide-content">업무 절차 및 가이드 본문 <span class="req">*</span></label>
+          <textarea
+            id="guide-content"
+            rows="10"
+            placeholder="# 처리 절차&#10;1. 학사정보시스템에서 대상자 명단 다운로드&#10;2. 성적 및 이수학점 기준 확인&#10;&#10;# 주의사항&#10;- 마감 2일 전 학과장 결재 필수&#10;- 문의: 학생지원처 장학팀 (내선 1234)"
+            required
+          ></textarea>
+          <p class="field-hint"><code># 소제목</code>, <code>1. 번호 목록</code>, <code>- 항목</code> 형식을 자동으로 깔끔하게 표시합니다.</p>
+        </div>
+
+        <div class="form-group">
+          <label for="guide-links">참고 링크 (선택, 한 줄에 하나씩 URL 입력)</label>
+          <textarea
+            id="guide-links"
+            rows="2"
+            placeholder="https://example.ac.kr/portal&#10;https://example.ac.kr/forms"
+          ></textarea>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="guide-form-modal">취소</button>
+          <button id="guide-form-submit" type="submit" class="btn btn-primary">저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 모달 4: 업무 가이드 상세 보기 ==================== -->
+  <div id="guide-detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="guide-detail-title">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <div>
+          <div class="badge-row">
+            <span id="guide-detail-category" class="badge badge-category"></span>
+            <span id="guide-detail-updated" class="meta-subtle"></span>
+          </div>
+          <h3 id="guide-detail-title" class="detail-title"></h3>
+        </div>
+        <button type="button" class="icon-btn" data-close-modal="guide-detail-modal" aria-label="닫기">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="detail-meta">
+          <span class="meta-label">작성자</span>
+          <span id="guide-detail-author" class="guide-author-text"></span>
+        </div>
+
+        <div class="detail-meta">
+          <span class="meta-label">태그</span>
+          <div id="guide-detail-tags" class="tag-list"></div>
+        </div>
+
+        <div id="guide-detail-content" class="guide-rendered-content"></div>
+
+        <div id="guide-detail-links-wrap" class="detail-box hidden">
+          <h4>참고 링크</h4>
+          <ul id="guide-detail-links" class="link-list"></ul>
+        </div>
+
+        <div class="related-panel">
+          <div class="related-header">
+            <h4>이 가이드와 연결된 업무 <span id="guide-related-tasks-count" class="count-pill">0</span></h4>
+          </div>
+          <div id="guide-related-tasks" class="related-list"></div>
+        </div>
+      </div>
+
+      <div class="modal-footer modal-footer-between">
+        <span id="guide-detail-readonly-note" class="meta-subtle hidden">작성자 또는 관리자만 수정 및 삭제할 수 있습니다.</span>
+        <div class="footer-actions">
+          <button id="btn-guide-edit" type="button" class="btn btn-outline">수정</button>
+          <button id="btn-guide-delete" type="button" class="btn btn-danger-outline">삭제</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ES Module 진입점 -->
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
