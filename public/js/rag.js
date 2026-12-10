@@ -4,8 +4,16 @@ import { escapeHtml } from "./format.js";
 
 const STORAGE_API_KEY = "dept_manager_gemini_api_key";
 const STORAGE_MODEL_KEY = "dept_manager_gemini_model";
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-3.8-flash";
 const MAX_CONTEXT_CHARS = 32000;
+
+const FALLBACK_MODELS = [
+  { id: "gemini-3.8-flash", label: "gemini-3.8-flash (추천)" },
+  { id: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (빠름·경량)" },
+  { id: "gemini-3.6-flash", label: "gemini-3.6-flash" },
+  { id: "gemini-4-hydrogen", label: "gemini-4-hydrogen" },
+  { id: "gemini-4-carbon", label: "gemini-4-carbon (고성능)" },
+];
 
 export const RAG_PROMPT_TEMPLATE = `당신은 대학 학과 행정업무를 지원하는 AI 업무 도우미입니다.
 
@@ -525,25 +533,83 @@ function renderRagMarkdown(rawText) {
 
 function mapGeminiError(status, apiErrorMessage = "") {
   const lower = String(apiErrorMessage || "").toLowerCase();
+  const detail = apiErrorMessage ? ` (${apiErrorMessage})` : "";
   if (
     status === 400 &&
     (lower.includes("api key") || lower.includes("api_key_invalid"))
   ) {
-    return "Google AI Studio API 키가 올바르지 않습니다. 키를 다시 확인해주세요.";
+    return `Google AI Studio API 키가 올바르지 않습니다.${detail}`;
   }
   if (status === 401 || status === 403) {
-    return "API 키 인증에 실패했거나 권한이 없습니다. Google AI Studio에서 키 상태를 확인해주세요.";
+    return `API 키 인증 또는 권한 오류가 발생했습니다.${detail}`;
   }
   if (status === 404) {
-    return "선택한 Gemini 모델을 사용할 수 없습니다. 다른 모델을 선택해 다시 시도해주세요.";
+    return `선택한 Gemini 모델을 사용할 수 없습니다. '모델 불러오기'로 최신 모델을 선택해주세요.${detail}`;
   }
   if (status === 429) {
-    return "API 호출 한도(Rate Limit/Quota)를 초과했습니다. 잠시 후 다시 시도하거나 다른 모델을 선택해주세요.";
+    return `API 호출 한도(Rate Limit/Quota)를 초과했습니다. 잠시 후 다시 시도하거나 다른 모델을 선택해주세요.${detail}`;
   }
   if (apiErrorMessage) {
     return `Gemini API 오류 (${status}): ${apiErrorMessage}`;
   }
   return `Gemini API 요청 중 오류가 발생했습니다 (HTTP ${status}).`;
+}
+
+function isUsableTextModel(modelObj) {
+  const methods = modelObj?.supportedGenerationMethods || [];
+  if (!methods.includes("generateContent")) return false;
+  const rawName = String(modelObj?.name || "");
+  const id = rawName.replace(/^models\//, "");
+  if (!id.toLowerCase().startsWith("gemini-")) return false;
+  // 텍스트 RAG에 부적합한 전용 모델 제외
+  if (/(embedding|imagen|veo|tts|live|audio|computer-use|robotics|aqa|vision-only)/i.test(id)) {
+    return false;
+  }
+  return true;
+}
+
+function rankModelId(id) {
+  const lower = id.toLowerCase();
+  if (lower === "gemini-3.8-flash") return 100;
+  if (lower === "gemini-3.5-flash-lite") return 95;
+  if (lower.includes("flash") && !lower.includes("preview") && !lower.includes("exp")) return 90;
+  if (lower.startsWith("gemini-4-hydrogen")) return 88;
+  if (lower.startsWith("gemini-4-")) return 85;
+  if (lower.includes("flash")) return 80;
+  if (lower.includes("pro") && !lower.includes("preview")) return 75;
+  return 60;
+}
+
+async function fetchAvailableModels(apiKey) {
+  const response = await fetch(
+    "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100",
+    {
+      method: "GET",
+      headers: {
+        "x-goog-api-key": apiKey,
+      },
+    }
+  );
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const errMsg = data?.error?.message || "";
+    throw new Error(mapGeminiError(response.status, errMsg));
+  }
+
+  const list = (data.models || [])
+    .filter(isUsableTextModel)
+    .map((m) => {
+      const id = String(m.name || "").replace(/^models\//, "");
+      const displayName = m.displayName && m.displayName !== id ? `${id} (${m.displayName})` : id;
+      return { id, label: displayName };
+    })
+    .sort((a, b) => {
+      const diff = rankModelId(b.id) - rankModelId(a.id);
+      if (diff !== 0) return diff;
+      return b.id.localeCompare(a.id, "en", { numeric: true });
+    });
+
+  return list;
 }
 
 async function callGeminiAPI({ apiKey, model, prompt, signal }) {
@@ -604,6 +670,8 @@ export function createRagController({
 }) {
   let apiKey = safeGetStorage(STORAGE_API_KEY);
   let selectedModel = safeGetStorage(STORAGE_MODEL_KEY) || DEFAULT_MODEL;
+  let availableModels = [...FALLBACK_MODELS];
+  let modelsLoadedForKey = "";
   let selectedTags = new Set();
   let tagSearchQuery = "";
   let maxGuides = 6;
@@ -619,6 +687,7 @@ export function createRagController({
     btnSaveKey: document.getElementById("btn-rag-save-key"),
     btnClearKey: document.getElementById("btn-rag-clear-key"),
     modelSelect: document.getElementById("rag-model-select"),
+    btnRefreshModels: document.getElementById("btn-rag-refresh-models"),
     apiKeyAlert: document.getElementById("rag-api-key-alert"),
 
     // Query & Tag selection
@@ -653,6 +722,60 @@ export function createRagController({
     return Boolean(apiKey && apiKey.trim());
   }
 
+  function renderModelOptions() {
+    if (!els.modelSelect) return;
+    const list = availableModels.length ? availableModels : FALLBACK_MODELS;
+    els.modelSelect.innerHTML = "";
+    for (const item of list) {
+      const opt = document.createElement("option");
+      opt.value = item.id;
+      opt.textContent = item.label;
+      els.modelSelect.appendChild(opt);
+    }
+
+    const exists = list.some((m) => m.id === selectedModel);
+    if (!exists) {
+      selectedModel = list[0].id;
+      safeSetStorage(STORAGE_MODEL_KEY, selectedModel);
+    }
+    els.modelSelect.value = selectedModel;
+  }
+
+  async function loadModelsForCurrentKey({ silent = false } = {}) {
+    if (!hasApiKey()) return;
+    const key = apiKey.trim();
+    if (els.btnRefreshModels) {
+      els.btnRefreshModels.disabled = true;
+      els.btnRefreshModels.textContent = "조회 중...";
+    }
+    try {
+      const models = await fetchAvailableModels(key);
+      if (models.length) {
+        availableModels = models;
+        modelsLoadedForKey = key;
+        renderModelOptions();
+        if (!silent) {
+          showToast(
+            `사용 가능한 Gemini 모델 ${models.length}개를 불러왔습니다. (선택: ${selectedModel})`,
+            "success"
+          );
+        }
+      } else if (!silent) {
+        showToast("사용 가능한 Gemini 텍스트 모델을 찾지 못했습니다.", "error");
+      }
+    } catch (error) {
+      console.error("[Gemini List Models Error]", error);
+      if (!silent) {
+        showToast(error.message || "모델 목록을 불러오지 못했습니다.", "error");
+      }
+    } finally {
+      if (els.btnRefreshModels) {
+        els.btnRefreshModels.disabled = false;
+        els.btnRefreshModels.textContent = "모델 조회";
+      }
+    }
+  }
+
   function renderApiKeyState() {
     if (!els.apiStatusBadge) return;
     const configured = hasApiKey();
@@ -665,15 +788,11 @@ export function createRagController({
     els.apiKeyInput.value = apiKey;
     els.btnClearKey.classList.toggle("hidden", !configured);
     els.apiKeyAlert.classList.toggle("hidden", configured);
-
-    if (els.modelSelect) {
-      const optionExists = [...els.modelSelect.options].some(
-        (opt) => opt.value === selectedModel
-      );
-      if (!optionExists) selectedModel = DEFAULT_MODEL;
-      els.modelSelect.value = selectedModel;
+    if (els.btnRefreshModels) {
+      els.btnRefreshModels.disabled = !configured;
     }
 
+    renderModelOptions();
     updateAskButtonState();
   }
 
@@ -972,6 +1091,9 @@ export function createRagController({
   function refreshUI() {
     renderTags();
     renderMatchedGuides();
+    if (hasApiKey() && modelsLoadedForKey !== apiKey.trim()) {
+      loadModelsForCurrentKey({ silent: true });
+    }
   }
 
   function resetSession() {
@@ -1002,7 +1124,7 @@ export function createRagController({
   }
 
   if (els.btnSaveKey) {
-    els.btnSaveKey.addEventListener("click", () => {
+    els.btnSaveKey.addEventListener("click", async () => {
       const nextKey = els.apiKeyInput.value.trim();
       if (!nextKey) {
         showToast("Google AI Studio API 키를 입력해주세요.", "error");
@@ -1010,11 +1132,19 @@ export function createRagController({
         return;
       }
       apiKey = nextKey;
+      modelsLoadedForKey = "";
       safeSetStorage(STORAGE_API_KEY, apiKey);
       els.apiKeyInput.type = "password";
       if (els.btnToggleKey) els.btnToggleKey.textContent = "보기";
       renderApiKeyState();
-      showToast("API 키가 현재 브라우저에 저장되었습니다.", "success");
+      showToast("API 키가 저장되었습니다. 사용 가능한 모델 목록을 조회합니다...", "info");
+      await loadModelsForCurrentKey({ silent: false });
+    });
+  }
+
+  if (els.btnRefreshModels) {
+    els.btnRefreshModels.addEventListener("click", () => {
+      loadModelsForCurrentKey({ silent: false });
     });
   }
 
@@ -1024,6 +1154,8 @@ export function createRagController({
         return;
       }
       apiKey = "";
+      modelsLoadedForKey = "";
+      availableModels = [...FALLBACK_MODELS];
       safeSetStorage(STORAGE_API_KEY, "");
       renderApiKeyState();
       showToast("API 키가 삭제되었습니다.");
