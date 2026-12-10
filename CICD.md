@@ -36,10 +36,13 @@ flowchart LR
 
 ## 3. 최초 1회 설정 방법
 
-### 3-1. Firebase 서비스 계정 키 발급
+### 3-1. Firebase 서비스 계정 키 발급 및 배포 권한(IAM) 추가
 1. [Firebase 콘솔](https://console.firebase.google.com/)에서 `software-todolist` 프로젝트를 엽니다.
 2. **프로젝트 설정(톱니바퀴) > 서비스 계정** 탭으로 이동합니다.
 3. **새 비공개 키 생성** 버튼을 클릭해 JSON 키 파일을 다운로드합니다.
+4. **배포용 IAM 권한 추가 (중요)**: 최신 Firebase 프로젝트의 기본 서비스 계정(`firebase-adminsdk-fbsvc@...`)에는 Hosting·Firestore 규칙 배포 권한이 빠져 있습니다. [Google Cloud IAM 콘솔](https://console.cloud.google.com/iam-admin/iam?project=software-todolist)에서 해당 서비스 계정의 **수정(연필 아이콘)**을 눌러 아래 역할을 추가 후 저장합니다.
+   - 간편 설정: **`Firebase 관리자`** (`roles/firebase.admin`)
+   - *(또는 최소 권한: `Firebase Hosting 관리자` + `Firebase 규칙 관리자` + `Cloud Datastore 색인 관리자`)*
 
 > **주의**: 다운로드한 서비스 계정 JSON 파일은 프로젝트 전체 관리 권한을 가지므로 **절대 Git 저장소에 커밋하지 마세요.** GitHub Secret 등록 직후 로컬 PC에서 삭제하는 것을 권장합니다.
 
@@ -171,6 +174,10 @@ git push origin v1.0.0
   git commit -m "Initial commit"
   git push -u origin main
   ```
+
+### `Deploy Hosting, Firestore rules, and indexes` 단계에서 실패한 경우 (exit code 1)
+- **원인**: 서비스 계정(`firebase-adminsdk-fbsvc@...`)에 Hosting·Firestore 규칙·인덱스 배포 IAM 권한이 부족합니다.
+- **해결**: 3-1의 4번 항목대로 [Google Cloud IAM 콘솔](https://console.cloud.google.com/iam-admin/iam?project=software-todolist)에서 해당 서비스 계정에 **`Firebase 관리자`** 역할(또는 Hosting·규칙·색인 관리자)을 추가한 뒤 GitHub Actions에서 **Re-run all jobs**를 실행하세요.
 
 ### `FIREBASE_SERVICE_ACCOUNT secret이 설정되지 않았습니다`
 - **원인**: GitHub 저장소에 `FIREBASE_SERVICE_ACCOUNT` Secret이 등록되지 않았거나 이름이 다릅니다.
