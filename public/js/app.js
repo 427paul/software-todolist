@@ -9,14 +9,17 @@ import {
 } from "./admin.js";
 import { initAuth } from "./auth.js";
 import { createGuidesController } from "./guides.js";
+import { createRagController } from "./rag.js";
 import { createTasksController } from "./tasks.js";
 
 const toastContainer = document.getElementById("toast-container");
 const navTasksBtn = document.getElementById("nav-tasks");
 const navGuidesBtn = document.getElementById("nav-guides");
+const navRagBtn = document.getElementById("nav-rag");
 const navAdminBtn = document.getElementById("nav-admin");
 const sectionTasks = document.getElementById("section-tasks");
 const sectionGuides = document.getElementById("section-guides");
+const sectionRag = document.getElementById("section-rag");
 const sectionAdmin = document.getElementById("section-admin");
 const userRoleBadge = document.getElementById("user-role-badge");
 const btnLoadSample = document.getElementById("btn-load-sample");
@@ -61,18 +64,23 @@ function switchSection(section) {
     section === "admin" && currentUserRole !== "master" ? "tasks" : section;
   const isTasks = target === "tasks";
   const isGuides = target === "guides";
+  const isRag = target === "rag";
   const isAdmin = target === "admin";
 
   navTasksBtn.classList.toggle("active", isTasks);
   navGuidesBtn.classList.toggle("active", isGuides);
+  if (navRagBtn) navRagBtn.classList.toggle("active", isRag);
   if (navAdminBtn) navAdminBtn.classList.toggle("active", isAdmin);
 
   sectionTasks.classList.toggle("hidden", !isTasks);
   sectionGuides.classList.toggle("hidden", !isGuides);
+  if (sectionRag) sectionRag.classList.toggle("hidden", !isRag);
   if (sectionAdmin) sectionAdmin.classList.toggle("hidden", !isAdmin);
 
   if (isTasks) {
     tasksController.updateCalendarSize();
+  } else if (isRag && ragController) {
+    ragController.refreshUI();
   }
 }
 
@@ -125,9 +133,10 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-// 업무, 가이드, 마스터 권한 관리 컨트롤러 초기화 (상호 참조 연결)
+// 업무, 가이드, RAG AI 도우미, 마스터 권한 관리 컨트롤러 초기화 (상호 참조 연결)
 let tasksController = null;
 let guidesController = null;
+let ragController = null;
 const adminController = createAdminController({ showToast });
 
 guidesController = createGuidesController({
@@ -141,6 +150,16 @@ guidesController = createGuidesController({
   },
   onGuidesChanged: () => {
     if (tasksController) tasksController.refreshUI();
+    if (ragController) ragController.refreshUI();
+  },
+});
+
+ragController = createRagController({
+  showToast,
+  getGuides: () => (guidesController ? guidesController.getGuides() : []),
+  getAllGuideTags: () => (guidesController ? guidesController.getAllGuideTags() : []),
+  onOpenGuideDetail: (guideId) => {
+    guidesController.openDetailModal(guideId);
   },
 });
 
@@ -156,6 +175,10 @@ tasksController = createTasksController({
   onCreateGuideWithTags: (presetTags) => {
     guidesController.openCreateModal(presetTags);
   },
+  onAskRagFromTask: (task) => {
+    switchSection("rag");
+    ragController.prefillFromTask(task);
+  },
   onTasksChanged: () => {
     guidesController.refreshUI();
   },
@@ -164,6 +187,9 @@ tasksController = createTasksController({
 // 상단 섹션 탭 이벤트
 navTasksBtn.addEventListener("click", () => switchSection("tasks"));
 navGuidesBtn.addEventListener("click", () => switchSection("guides"));
+if (navRagBtn) {
+  navRagBtn.addEventListener("click", () => switchSection("rag"));
+}
 if (navAdminBtn) {
   navAdminBtn.addEventListener("click", () => switchSection("admin"));
 }
@@ -226,6 +252,7 @@ initAuth({
       guidesController.unsubscribe();
       tasksController.unsubscribe();
       adminController.unsubscribe();
+      ragController.resetSession();
     }
   },
 });

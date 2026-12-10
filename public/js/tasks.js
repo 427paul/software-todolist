@@ -83,6 +83,7 @@ export function createTasksController({
   getAllGuideTags,
   onOpenGuideDetail,
   onCreateGuideWithTags,
+  onAskRagFromTask,
   onTasksChanged,
 }) {
   let currentUid = null;
@@ -147,6 +148,7 @@ export function createTasksController({
     detailDescription: document.getElementById("task-detail-description"),
     relatedGuidesCount: document.getElementById("task-related-guides-count"),
     relatedGuides: document.getElementById("task-related-guides"),
+    btnAskRagFromTask: document.getElementById("btn-ask-rag-from-task"),
     btnCreateGuideFromTask: document.getElementById("btn-create-guide-from-task"),
     btnToggleDone: document.getElementById("btn-task-toggle-done"),
     btnEdit: document.getElementById("btn-task-edit"),
@@ -802,6 +804,15 @@ export function createTasksController({
   });
 
   els.btnDelete.addEventListener("click", handleDeleteActiveTask);
+
+  if (els.btnAskRagFromTask) {
+    els.btnAskRagFromTask.addEventListener("click", () => {
+      const task = tasks.find((t) => t.id === activeTaskId);
+      if (!task || !onAskRagFromTask) return;
+      closeModal("task-detail-modal");
+      onAskRagFromTask(task);
+    });
+  }
 
   els.btnCreateGuideFromTask.addEventListener("click", () => {
     const task = tasks.find((t) => t.id === activeTaskId);

@@ -114,6 +114,9 @@
             <button id="nav-guides" type="button" class="nav-btn" data-section="guides">
               업무 가이드
             </button>
+            <button id="nav-rag" type="button" class="nav-btn" data-section="rag">
+              AI 업무 도우미
+            </button>
             <button id="nav-admin" type="button" class="nav-btn hidden" data-section="admin">
               계정/권한 관리
             </button>
@@ -277,7 +280,172 @@
         </div>
       </section>
 
-      <!-- ========== 3. 마스터 전용 계정 / 권한 관리 섹션 ========== -->
+      <!-- ========== 3. AI 업무 도우미 (태그 기반 RAG) 섹션 ========== -->
+      <section id="section-rag" class="content-section hidden">
+        <div class="section-intro">
+          <div>
+            <h2>AI 업무 도우미 (태그 기반 RAG)</h2>
+            <p>업무 내용과 관련 태그를 선택하면 일치하는 학과 업무 가이드를 자동 검색해 결재선·절차·필요 서류·주의사항을 정리해 드립니다.</p>
+          </div>
+          <span id="rag-api-status" class="badge badge-priority-medium">API 키 필요</span>
+        </div>
+
+        <!-- Google AI Studio API 키 설정 패널 -->
+        <div class="panel rag-config-panel">
+          <div class="panel-header rag-config-header">
+            <div>
+              <h3 class="panel-title">Google AI Studio API 설정</h3>
+              <p class="panel-desc">
+                API 키는 서버(Firebase)에 저장되지 않고 현재 브라우저에만 보관되며, Google Gemini API 호출에만 사용됩니다.
+                <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">API 키 발급받기 &rarr;</a>
+              </p>
+            </div>
+          </div>
+
+          <div class="rag-config-row">
+            <div class="rag-key-input-group">
+              <input
+                id="rag-api-key"
+                type="password"
+                class="input-control"
+                placeholder="Google AI Studio API Token 입력 (예: AIza...)"
+                autocomplete="off"
+                aria-label="Google AI Studio API 키"
+              />
+              <button id="btn-rag-toggle-key" type="button" class="btn btn-outline btn-sm">보기</button>
+              <button id="btn-rag-save-key" type="button" class="btn btn-primary btn-sm">키 저장</button>
+              <button id="btn-rag-clear-key" type="button" class="btn btn-danger-outline btn-sm hidden">삭제</button>
+            </div>
+
+            <div class="rag-model-wrap">
+              <label for="rag-model-select" class="meta-label">모델</label>
+              <select id="rag-model-select" class="input-control" aria-label="Gemini 모델 선택">
+                <option value="gemini-2.5-flash">gemini-2.5-flash (추천 · 빠름)</option>
+                <option value="gemini-2.5-pro">gemini-2.5-pro (정밀 분석)</option>
+                <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="rag-api-key-alert" class="rag-alert">
+            AI 업무 도우미를 이용하려면 먼저 위 입력란에 <strong>Google AI Studio API Token</strong>을 입력하고 <strong>키 저장</strong>을 눌러주세요.
+          </div>
+        </div>
+
+        <!-- RAG 2열 워크스페이스: 좌측 질문/태그/참고가이드 + 우측 AI 답변 -->
+        <div class="rag-workspace">
+          <!-- 좌측 입력 & 참고 가이드 패널 -->
+          <div class="rag-left-col">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">1. 업무 태그 선택 및 질문 입력</h3>
+                  <p class="panel-desc">예산 종류, 금액 구간, 구매 품목, 결제 수단 태그를 함께 선택할수록 정확한 가이드를 찾습니다.</p>
+                </div>
+                <button id="btn-rag-clear-tags" type="button" class="btn btn-ghost btn-sm hidden">태그 초기화</button>
+              </div>
+
+              <!-- 선택된 태그 표시 -->
+              <div class="form-group">
+                <label>선택된 태그</label>
+                <div id="rag-selected-tags" class="rag-selected-tags"></div>
+              </div>
+
+              <!-- 가이드 태그 풀 + 검색 -->
+              <div class="form-group">
+                <div class="rag-tag-pool-head">
+                  <label for="rag-tag-search">가이드 태그 선택</label>
+                  <input
+                    id="rag-tag-search"
+                    type="search"
+                    class="input-control rag-tag-search"
+                    placeholder="태그 필터링..."
+                    aria-label="태그 검색"
+                  />
+                </div>
+                <div id="rag-tag-pool" class="rag-tag-pool"></div>
+              </div>
+
+              <!-- 업무 질문 내용 -->
+              <div class="form-group">
+                <label for="rag-question">업무 내용 / 질문 <span class="req">*</span></label>
+                <textarea
+                  id="rag-question"
+                  rows="6"
+                  placeholder="예: 학부 실험실습비로 단가 50만원짜리 PC 2대와 18만원짜리 모니터 2대를 함께 구매하려고 합니다. 결재선, 예산전용 여부, 구매 절차, 필수 첨부서류를 알려주세요."
+                ></textarea>
+                <div class="rag-examples-wrap">
+                  <span class="meta-subtle">빠른 예시:</span>
+                  <div id="rag-quick-examples" class="tag-suggestions"></div>
+                </div>
+              </div>
+
+              <div class="rag-submit-bar">
+                <div class="rag-topk-wrap">
+                  <label for="rag-max-guides" class="meta-subtle">최대 참고 가이드</label>
+                  <select id="rag-max-guides" class="input-control rag-topk-select" aria-label="최대 참고 가이드 수">
+                    <option value="4">4건</option>
+                    <option value="6" selected>6건 (추천)</option>
+                    <option value="8">8건</option>
+                  </select>
+                </div>
+                <div class="rag-submit-actions">
+                  <button id="btn-rag-cancel" type="button" class="btn btn-outline hidden">취소</button>
+                  <button id="btn-rag-ask" type="button" class="btn btn-primary" disabled>
+                    AI 업무 답변 생성
+                  </button>
+                </div>
+              </div>
+              <p class="field-hint">단축키: <code>Ctrl + Enter</code> (Mac: <code>Cmd + Enter</code>)로 바로 질문할 수 있습니다.</p>
+            </div>
+
+            <!-- 실시간 검색된 참고 가이드 미리보기 -->
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">2. 참고 예정 가이드 <span id="rag-matched-count" class="count-pill">0</span></h3>
+                  <p id="rag-matched-hint" class="panel-desc">태그를 선택하면 AI에게 전달될 참고 가이드가 실시간으로 표시됩니다.</p>
+                </div>
+              </div>
+              <div id="rag-matched-guides" class="related-list"></div>
+            </div>
+          </div>
+
+          <!-- 우측 AI 답변 패널 -->
+          <div id="rag-answer-card" class="panel rag-answer-panel">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">AI 업무 답변</h3>
+                <p id="rag-answer-meta" class="panel-desc">참고 가이드에 근거하여 업무 요약·진행 절차·필요한 서류·주의사항을 제공합니다.</p>
+              </div>
+              <button id="btn-rag-copy-answer" type="button" class="btn btn-outline btn-sm">답변 복사</button>
+            </div>
+
+            <div id="rag-answer-loading" class="rag-loading hidden" aria-live="polite">
+              <div class="spinner"></div>
+              <p>참고 가이드를 분석해 답변을 작성하고 있습니다...</p>
+            </div>
+
+            <div id="rag-answer-empty" class="empty-state">
+              <p class="empty-title">아직 생성된 AI 답변이 없습니다.</p>
+              <p class="empty-desc">좌측에서 업무 태그를 선택하고 업무 내용을 입력한 뒤 <strong>AI 업무 답변 생성</strong>을 눌러주세요.</p>
+            </div>
+
+            <div id="rag-answer-body-wrap" class="hidden">
+              <div id="rag-answer-content" class="guide-rendered-content rag-answer-content"></div>
+
+              <div id="rag-answer-sources-wrap" class="related-panel hidden">
+                <div class="related-header">
+                  <h4>답변에 전달된 참고 가이드 원문</h4>
+                </div>
+                <div id="rag-answer-sources" class="related-list"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== 4. 마스터 전용 계정 / 권한 관리 섹션 ========== -->
       <section id="section-admin" class="content-section hidden">
         <div class="section-intro">
           <div>
@@ -466,9 +634,14 @@
         <div class="related-panel">
           <div class="related-header">
             <h4>연동된 업무 가이드 <span id="task-related-guides-count" class="count-pill">0</span></h4>
-            <button id="btn-create-guide-from-task" type="button" class="btn btn-ghost btn-sm">
-              + 이 태그로 가이드 작성
-            </button>
+            <div class="related-header-actions">
+              <button id="btn-ask-rag-from-task" type="button" class="btn btn-primary btn-sm">
+                AI 업무 답변 받기
+              </button>
+              <button id="btn-create-guide-from-task" type="button" class="btn btn-ghost btn-sm">
+                + 이 태그로 가이드 작성
+              </button>
+            </div>
           </div>
           <div id="task-related-guides" class="related-list"></div>
         </div>
