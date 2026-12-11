@@ -6,11 +6,12 @@ import {
   isMasterEmail,
   subscribeUserRole,
   syncUserProfile,
-} from "./admin.js?v=20261210-4";
-import { initAuth } from "./auth.js?v=20261210-4";
-import { createGuidesController } from "./guides.js?v=20261210-4";
-import { createRagController } from "./rag.js?v=20261210-4";
-import { createTasksController } from "./tasks.js?v=20261210-4";
+} from "./admin.js?v=20261211-4";
+import { initAuth } from "./auth.js?v=20261211-4";
+import { createGuidesController } from "./guides.js?v=20261211-4";
+import { createRagController } from "./rag.js?v=20261211-4";
+import { saveRagLog, updateRagLogFeedback } from "./rag-logs.js?v=20261211-4";
+import { createTasksController } from "./tasks.js?v=20261211-4";
 
 const toastContainer = document.getElementById("toast-container");
 const navTasksBtn = document.getElementById("nav-tasks");
@@ -158,6 +159,9 @@ ragController = createRagController({
   showToast,
   getGuides: () => (guidesController ? guidesController.getGuides() : []),
   getAllGuideTags: () => (guidesController ? guidesController.getAllGuideTags() : []),
+  getCurrentUser: () => currentUser,
+  saveRagLog,
+  updateRagLogFeedback,
   onOpenGuideDetail: (guideId) => {
     guidesController.openDetailModal(guideId);
   },
