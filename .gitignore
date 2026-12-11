@@ -18,6 +18,10 @@ node_modules/
 npm.txt
 npm-debug.log*
 
+# Evaluation runtime cache & raw JSON outputs
+eval/guides_snapshot.json
+eval/results.json
+
 # OS & editor files
 .DS_Store
 Thumbs.db

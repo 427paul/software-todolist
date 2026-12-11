@@ -29,8 +29,10 @@ flowchart LR
 |---|---|
 | `.github/workflows/deploy.yml` | `main` 푸시 또는 수동 실행(`workflow_dispatch`) 시 검증 후 Hosting·Firestore 규칙·인덱스 배포 |
 | `.github/workflows/preview.yml` | `main` 대상 PR 생성 시 검증 후 7일간 유지되는 Hosting 미리보기 채널 배포 |
+| `.github/workflows/sync-bigquery.yml` | 매일 새벽 1시(KST) 또는 수동 실행 시 Firestore 전체 컬렉션을 BigQuery(`dept_warehouse`)로 자동 동기화 |
 | `scripts/check.mjs` | 배포 전 정적 검증 스크립트 (JSON 파싱, JS 문법 검사, HTML-JS DOM ID 일치 확인) |
-| `.gitignore` | `.firebase/`, `npm.txt`, `.env`, 서비스 계정 키(`*firebase-adminsdk*.json` 등) 커밋 차단 |
+| `scripts/sync_firestore_to_bq.mjs` | Firestore 5개 컬렉션(`guides`, `tasks`, `users`, `manager_emails`, `rag_logs`)을 BigQuery로 적재하는 동기화 스크립트 |
+| `.gitignore` | `.firebase/`, `npm.txt`, `.env`, 서비스 계정 키(`*firebase-adminsdk*.json` 등), 임시 평가 캐시 커밋 차단 |
 
 ---
 
@@ -41,7 +43,8 @@ flowchart LR
 2. **프로젝트 설정(톱니바퀴) > 서비스 계정** 탭으로 이동합니다.
 3. **새 비공개 키 생성** 버튼을 클릭해 JSON 키 파일을 다운로드합니다.
 4. **배포용 IAM 권한 추가 (중요)**: 최신 Firebase 프로젝트의 기본 서비스 계정(`firebase-adminsdk-fbsvc@...`)에는 Hosting·Firestore 규칙 배포 권한이 빠져 있습니다. [Google Cloud IAM 콘솔](https://console.cloud.google.com/iam-admin/iam?project=software-todolist)에서 해당 서비스 계정의 **수정(연필 아이콘)**을 눌러 아래 역할을 추가 후 저장합니다.
-   - 간편 설정: **`Firebase 관리자`** (`roles/firebase.admin`)
+   - 간편 설정: **`Firebase 관리자`** (`roles/firebase.admin`) + **`Service Usage Consumer`** (`roles/serviceusage.serviceUsageConsumer`)
+   - BigQuery 자동 동기화(`sync-bigquery.yml`) 사용 시 추가: **`BigQuery 데이터 편집자`** (`roles/bigquery.dataEditor`) + **`BigQuery 작업 사용자`** (`roles/bigquery.jobUser`)
    - *(또는 최소 권한: `Firebase Hosting 관리자` + `Firebase 규칙 관리자` + `Cloud Datastore 색인 관리자`)*
 
 > **주의**: 다운로드한 서비스 계정 JSON 파일은 프로젝트 전체 관리 권한을 가지므로 **절대 Git 저장소에 커밋하지 마세요.** GitHub Secret 등록 직후 로컬 PC에서 삭제하는 것을 권장합니다.
