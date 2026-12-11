@@ -9,12 +9,12 @@ import {
   isMasterEmail,
   subscribeUserRole,
   syncUserProfile,
-} from "./admin.js?v=20261211-7";
-import { initAuth } from "./auth.js?v=20261211-7";
-import { createGuidesController } from "./guides.js?v=20261211-7";
-import { createRagController } from "./rag.js?v=20261211-7";
-import { saveRagLog, updateRagLogFeedback } from "./rag-logs.js?v=20261211-7";
-import { createTasksController } from "./tasks.js?v=20261211-7";
+} from "./admin.js?v=20261211-8";
+import { initAuth } from "./auth.js?v=20261211-8";
+import { createGuidesController } from "./guides.js?v=20261211-8";
+import { createRagController } from "./rag.js?v=20261211-8";
+import { saveRagLog, updateRagLogFeedback } from "./rag-logs.js?v=20261211-8";
+import { createTasksController } from "./tasks.js?v=20261211-8";
 
 const toastContainer = document.getElementById("toast-container");
 const navTasksBtn = document.getElementById("nav-tasks");

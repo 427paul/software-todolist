@@ -10,7 +10,7 @@ import {
   updateDoc,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db } from "./firebase-config.js";
-import { canManageGuides } from "./admin.js?v=20261211-7";
+import { canManageGuides } from "./admin.js?v=20261211-8";
 import {
   escapeHtml,
   parseTags,
@@ -21,7 +21,7 @@ import {
   TAG_GROUPS,
   classifyTagGroup,
   matchesTagSearch,
-} from "./tag-taxonomy.js?v=20261211-7";
+} from "./tag-taxonomy.js?v=20261211-8";
 
 function formatTimestamp(ts) {
   if (!ts) return "";
@@ -130,6 +130,8 @@ export function createGuidesController({
     inputTitle: document.getElementById("guide-title"),
     inputCategory: document.getElementById("guide-category"),
     inputTags: document.getElementById("guide-tags"),
+    formTagSearch: document.getElementById("guide-form-tag-search"),
+    formTagGroups: document.getElementById("guide-form-tag-groups"),
     tagSuggestions: document.getElementById("guide-tag-suggestions"),
     inputContent: document.getElementById("guide-content"),
     inputLinks: document.getElementById("guide-links"),
@@ -454,23 +456,95 @@ export function createGuidesController({
     }
   }
 
-  function renderTagSuggestions() {
-    const tags = getSuggestedTags();
-    els.tagSuggestions.innerHTML = "";
-    if (!tags.length) return;
+  const formTagState = {
+    activeGroup: "budget",
+    search: "",
+  };
 
-    for (const tag of tags.slice(0, 14)) {
+  function toggleTagInFormInput(tag) {
+    const current = parseTags(els.inputTags.value);
+    const targetLower = tag.toLowerCase();
+    const idx = current.findIndex((t) => t.toLowerCase() === targetLower);
+    if (idx >= 0) {
+      current.splice(idx, 1);
+    } else {
+      current.push(tag);
+    }
+    els.inputTags.value = current.join(", ");
+    renderTagSuggestions();
+  }
+
+  function getVisibleFormTags(allTags) {
+    const q = formTagState.search.trim();
+    if (q) {
+      return allTags.filter((tag) => matchesTagSearch(tag, q));
+    }
+    if (formTagState.activeGroup === "all") return allTags;
+    return allTags.filter((tag) => classifyTagGroup(tag) === formTagState.activeGroup);
+  }
+
+  function renderTagSuggestions() {
+    const allTags = getSuggestedTags();
+    const currentLowerSet = new Set(
+      parseTags(els.inputTags.value).map((t) => t.toLowerCase())
+    );
+
+    if (els.formTagGroups) {
+      els.formTagGroups.innerHTML = "";
+      const groupEntries = [
+        ...TAG_GROUPS.map((g) => ({
+          id: g.id,
+          label: g.label,
+          tags: allTags.filter((t) => classifyTagGroup(t) === g.id),
+        })),
+        { id: "all", label: "전체", tags: allTags },
+      ];
+      const isSearching = Boolean(formTagState.search.trim());
+      for (const grp of groupEntries) {
+        if (grp.id !== "all" && !grp.tags.length) continue;
+        const selCount = grp.tags.filter((t) =>
+          currentLowerSet.has(t.toLowerCase())
+        ).length;
+        const isActive = !isSearching && formTagState.activeGroup === grp.id;
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.role = "tab";
+        btn.setAttribute("aria-selected", String(isActive));
+        btn.className = `rag-tag-group-tab${isActive ? " active" : ""}`;
+        btn.innerHTML = `<span>${escapeHtml(grp.label)}</span><span class="rag-tag-group-badge">${grp.tags.length}</span>${
+          selCount > 0 && grp.id !== "all"
+            ? `<span class="rag-tag-group-selected-dot">${selCount}</span>`
+            : ""
+        }`;
+        btn.addEventListener("click", () => {
+          formTagState.activeGroup = grp.id;
+          if (formTagState.search.trim()) {
+            formTagState.search = "";
+            if (els.formTagSearch) els.formTagSearch.value = "";
+          }
+          renderTagSuggestions();
+        });
+        els.formTagGroups.appendChild(btn);
+      }
+    }
+
+    els.tagSuggestions.innerHTML = "";
+    const visibleTags = getVisibleFormTags(allTags);
+    if (!visibleTags.length) {
+      els.tagSuggestions.innerHTML =
+        '<span class="meta-subtle">일치하는 태그가 없습니다. 직접 입력란에 쉼표로 추가할 수도 있습니다.</span>';
+      return;
+    }
+
+    for (const tag of visibleTags) {
+      const isSelected = currentLowerSet.has(tag.toLowerCase());
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "tag-suggest-btn";
-      btn.textContent = `+ #${tag}`;
-      btn.addEventListener("click", () => {
-        const current = parseTags(els.inputTags.value);
-        if (!current.some((t) => t.toLowerCase() === tag.toLowerCase())) {
-          current.push(tag);
-          els.inputTags.value = current.join(", ");
-        }
-      });
+      btn.className = `tag-chip${isSelected ? " active" : ""}`;
+      btn.textContent = isSelected ? `#${tag} ✓` : `#${tag}`;
+      btn.setAttribute("aria-pressed", String(isSelected));
+      btn.addEventListener("click", () => toggleTagInFormInput(tag));
       els.tagSuggestions.appendChild(btn);
     }
   }
@@ -480,6 +554,9 @@ export function createGuidesController({
     els.inputId.value = "";
     els.formTitle.textContent = "새 업무 가이드 작성";
     els.formSubmit.textContent = "저장";
+    formTagState.activeGroup = "budget";
+    formTagState.search = "";
+    if (els.formTagSearch) els.formTagSearch.value = "";
     if (presetTags.length) {
       els.inputTags.value = presetTags.join(", ");
     }
@@ -504,6 +581,9 @@ export function createGuidesController({
     els.inputTags.value = (guide.tags || []).join(", ");
     els.inputContent.value = guide.content || "";
     els.inputLinks.value = guide.links || "";
+    formTagState.activeGroup = "budget";
+    formTagState.search = "";
+    if (els.formTagSearch) els.formTagSearch.value = "";
     renderTagSuggestions();
     openModal("guide-form-modal");
     els.inputTitle.focus();
@@ -837,6 +917,31 @@ export function createGuidesController({
     els.btnClearTags.addEventListener("click", () => {
       filters.selectedTags.clear();
       render();
+    });
+  }
+
+  if (els.inputTags) {
+    els.inputTags.addEventListener("input", () => {
+      renderTagSuggestions();
+    });
+  }
+
+  if (els.formTagSearch) {
+    els.formTagSearch.addEventListener("input", (e) => {
+      formTagState.search = e.target.value;
+      renderTagSuggestions();
+    });
+    els.formTagSearch.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      const q = formTagState.search.trim();
+      if (!q) return;
+      e.preventDefault();
+      const matches = getVisibleFormTags(getSuggestedTags());
+      if (!matches.length) return;
+      toggleTagInFormInput(matches[0]);
+      formTagState.search = "";
+      els.formTagSearch.value = "";
+      renderTagSuggestions();
     });
   }
 

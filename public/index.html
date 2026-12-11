@@ -8,7 +8,7 @@
     rel="stylesheet"
     href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css"
   />
-  <link rel="stylesheet" href="css/style.css?v=20261211-7" />
+  <link rel="stylesheet" href="css/style.css?v=20261211-8" />
   <!-- FullCalendar v6 Global Bundle & Korean Locale (CDN) -->
   <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales/ko.global.min.js" defer></script>
@@ -762,9 +762,19 @@
         </div>
 
         <div class="form-group">
-          <label for="guide-tags">연동 태그 (쉼표로 구분) <span class="req">*</span></label>
-          <input id="guide-tags" type="text" placeholder="예: 장학금, 국가장학, 학생지원처" required />
-          <div id="guide-tag-suggestions" class="tag-suggestions"></div>
+          <div class="rag-tag-pool-head">
+            <label for="guide-tags">연동 태그 (쉼표로 구분 또는 아래에서 선택) <span class="req">*</span></label>
+            <input
+              id="guide-form-tag-search"
+              type="search"
+              class="input-control rag-tag-search"
+              placeholder="태그·동의어 검색 (예: 법카, PC) + Enter"
+              aria-label="가이드 작성 태그 검색"
+            />
+          </div>
+          <input id="guide-tags" type="text" placeholder="예: 실험실습비, 기자재, 기안문, 결재선" required />
+          <div id="guide-form-tag-groups" class="rag-tag-groups" role="tablist" aria-label="가이드 작성 태그 분류"></div>
+          <div id="guide-tag-suggestions" class="rag-tag-pool"></div>
         </div>
 
         <div class="form-group">
@@ -846,6 +856,6 @@
   </div>
 
   <!-- ES Module 진입점 -->
-  <script type="module" src="js/app.js?v=20261211-7"></script>
+  <script type="module" src="js/app.js?v=20261211-8"></script>
 </body>
 </html>
