@@ -1,17 +1,20 @@
 // 앱 진입점: 인증, 권한 동기화, 탭 전환, 모달 제어, 업무/가이드/관리자 모듈 연동
 
 import {
+  canAccessAdminPanel,
+  checkUserSuspension,
   createAdminController,
+  formatSuspendedMessage,
   getRoleLabel,
   isMasterEmail,
   subscribeUserRole,
   syncUserProfile,
-} from "./admin.js?v=20261211-4";
-import { initAuth } from "./auth.js?v=20261211-4";
-import { createGuidesController } from "./guides.js?v=20261211-4";
-import { createRagController } from "./rag.js?v=20261211-4";
-import { saveRagLog, updateRagLogFeedback } from "./rag-logs.js?v=20261211-4";
-import { createTasksController } from "./tasks.js?v=20261211-4";
+} from "./admin.js?v=20261211-7";
+import { initAuth } from "./auth.js?v=20261211-7";
+import { createGuidesController } from "./guides.js?v=20261211-7";
+import { createRagController } from "./rag.js?v=20261211-7";
+import { saveRagLog, updateRagLogFeedback } from "./rag-logs.js?v=20261211-7";
+import { createTasksController } from "./tasks.js?v=20261211-7";
 
 const toastContainer = document.getElementById("toast-container");
 const navTasksBtn = document.getElementById("nav-tasks");
@@ -62,7 +65,7 @@ function closeModal(modalId) {
 
 function switchSection(section) {
   const target =
-    section === "admin" && currentUserRole !== "master" ? "tasks" : section;
+    section === "admin" && !canAccessAdminPanel(currentUserRole) ? "tasks" : section;
   const isTasks = target === "tasks";
   const isGuides = target === "guides";
   const isRag = target === "rag";
@@ -87,10 +90,10 @@ function switchSection(section) {
 
 function applyUserRole(role) {
   currentUserRole = role || "member";
-  const isMaster = currentUserRole === "master";
+  const canAdmin = canAccessAdminPanel(currentUserRole);
 
   if (navAdminBtn) {
-    navAdminBtn.classList.toggle("hidden", !isMaster);
+    navAdminBtn.classList.toggle("hidden", !canAdmin);
   }
 
   if (userRoleBadge) {
@@ -108,7 +111,15 @@ function applyUserRole(role) {
     guidesController.setUserRole(currentUserRole);
   }
 
-  if (!isMaster && sectionAdmin && !sectionAdmin.classList.contains("hidden")) {
+  if (adminController) {
+    if (canAdmin && currentUser) {
+      adminController.subscribe(currentUser, currentUserRole);
+    } else {
+      adminController.unsubscribe();
+    }
+  }
+
+  if (!canAdmin && sectionAdmin && !sectionAdmin.classList.contains("hidden")) {
     switchSection("tasks");
   }
 }
@@ -224,9 +235,19 @@ btnLoadSample.addEventListener("click", async () => {
   }
 });
 
-// 인증 초기화
-initAuth({
+// 인증 초기화 (활동정지 계정 로그인 즉시 차단 및 실시간 강제 로그아웃 포함)
+const authController = initAuth({
   showToast,
+  checkAccess: async (user) => {
+    const status = await checkUserSuspension(user);
+    if (status.suspended) {
+      return {
+        allowed: false,
+        message: formatSuspendedMessage(status.reason),
+      };
+    }
+    return { allowed: true };
+  },
   onUserChange: (user) => {
     if (unsubscribeRole) {
       unsubscribeRole();
@@ -241,15 +262,18 @@ initAuth({
 
       guidesController.subscribe(user.uid, user.email || "", initialRole);
       tasksController.subscribe(user.uid);
-      if (isMasterEmail(user.email)) {
-        adminController.subscribe(user);
-      } else {
-        adminController.unsubscribe();
-      }
 
-      unsubscribeRole = subscribeUserRole(user, (role) => {
-        applyUserRole(role);
-      });
+      unsubscribeRole = subscribeUserRole(
+        user,
+        (role) => {
+          applyUserRole(role);
+        },
+        (reason) => {
+          if (authController) {
+            authController.forceSignOutWithError(formatSuspendedMessage(reason));
+          }
+        }
+      );
       switchSection("tasks");
     } else {
       applyUserRole("member");

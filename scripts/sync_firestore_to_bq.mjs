@@ -15,6 +15,11 @@ const PROJECT_ID = process.env.GCP_PROJECT_ID || "software-todolist";
 const DATASET_ID = process.env.BQ_DATASET_ID || "dept_warehouse";
 const LOCATION = process.env.BQ_LOCATION || "asia-northeast3";
 
+function readFsBool(fields, key) {
+  const f = fields?.[key];
+  return typeof f?.booleanValue === "boolean" ? f.booleanValue : false;
+}
+
 function readFsStr(fields, key) {
   const f = fields?.[key];
   return typeof f?.stringValue === "string" ? f.stringValue : null;
@@ -134,6 +139,10 @@ const TABLES = [
         { name: "email", type: "STRING", mode: "NULLABLE", description: "이메일" },
         { name: "email_lower", type: "STRING", mode: "NULLABLE", description: "소문자 이메일" },
         { name: "role", type: "STRING", mode: "NULLABLE", description: "권한 (master / manager / member)" },
+        { name: "suspended", type: "BOOLEAN", mode: "NULLABLE", description: "활동정지 여부" },
+        { name: "suspended_reason", type: "STRING", mode: "NULLABLE", description: "활동정지 사유" },
+        { name: "suspended_at", type: "TIMESTAMP", mode: "NULLABLE", description: "활동정지 처리 시각" },
+        { name: "suspended_by", type: "STRING", mode: "NULLABLE", description: "활동정지 처리자 이메일" },
         { name: "created_at", type: "TIMESTAMP", mode: "NULLABLE", description: "최초 가입 시각" },
         { name: "last_login_at", type: "TIMESTAMP", mode: "NULLABLE", description: "최근 로그인 시각" },
         { name: "updated_at", type: "TIMESTAMP", mode: "NULLABLE", description: "권한/정보 수정 시각" },
@@ -147,6 +156,10 @@ const TABLES = [
         email: readFsStr(f, "email"),
         email_lower: readFsStr(f, "emailLower"),
         role: readFsStr(f, "role"),
+        suspended: readFsBool(f, "suspended"),
+        suspended_reason: readFsStr(f, "suspendedReason"),
+        suspended_at: readFsTimestamp(f, "suspendedAt"),
+        suspended_by: readFsStr(f, "suspendedBy"),
         created_at: readFsTimestamp(f, "createdAt") || doc.createTime || null,
         last_login_at: readFsTimestamp(f, "lastLoginAt"),
         updated_at: readFsTimestamp(f, "updatedAt") || doc.updateTime || null,
@@ -174,8 +187,36 @@ const TABLES = [
       return {
         email_lower: id,
         email: readFsStr(f, "email") || id,
-        assigned_by: readFsStr(f, "assignedBy"),
-        assigned_at: readFsTimestamp(f, "assignedAt") || doc.createTime || null,
+        assigned_by: readFsStr(f, "assignedBy") || readFsStr(f, "grantedBy"),
+        assigned_at: readFsTimestamp(f, "assignedAt") || readFsTimestamp(f, "grantedAt") || doc.createTime || null,
+        synced_at: syncedAt,
+      };
+    },
+  },
+  {
+    collection: "suspended_emails",
+    tableId: "suspended_emails",
+    friendlyName: "활동정지 이메일 목록",
+    description: "Firestore suspended_emails 컬렉션 전체 동기화",
+    schema: {
+      fields: [
+        { name: "email_lower", type: "STRING", mode: "REQUIRED", description: "소문자 이메일 (문서 ID)" },
+        { name: "email", type: "STRING", mode: "NULLABLE", description: "이메일 원문" },
+        { name: "reason", type: "STRING", mode: "NULLABLE", description: "활동정지 사유" },
+        { name: "suspended_by", type: "STRING", mode: "NULLABLE", description: "정지 처리자 이메일" },
+        { name: "suspended_at", type: "TIMESTAMP", mode: "NULLABLE", description: "정지 시각" },
+        { name: "synced_at", type: "TIMESTAMP", mode: "REQUIRED", description: "BigQuery 동기화 시각" },
+      ],
+    },
+    mapDoc: (doc, syncedAt) => {
+      const f = doc.fields || {};
+      const id = doc.name.split("/").pop();
+      return {
+        email_lower: id,
+        email: readFsStr(f, "email") || id,
+        reason: readFsStr(f, "reason"),
+        suspended_by: readFsStr(f, "suspendedBy"),
+        suspended_at: readFsTimestamp(f, "suspendedAt") || doc.createTime || null,
         synced_at: syncedAt,
       };
     },

@@ -17,6 +17,40 @@ service cloud.firestore {
       return hasAuthEmail() && authEmailLower() == '0427paul@gmail.com';
     }
 
+    function isAllowedSejongDomain() {
+      return hasAuthEmail()
+        && authEmailLower().matches('^[^\\s@]+@sejong\\.ac\\.kr$');
+    }
+
+    function isEmailVerified() {
+      return request.auth != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedMember() {
+      return isMaster() || (isAllowedSejongDomain() && isEmailVerified());
+    }
+
+    function isSuspendedByUid() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('suspended', false) == true;
+    }
+
+    function isSuspendedByEmail() {
+      return hasAuthEmail()
+        && exists(/databases/$(database)/documents/suspended_emails/$(authEmailLower()));
+    }
+
+    // 마스터 계정은 절대 활동정지 될 수 없음
+    function isSuspended() {
+      return !isMaster() && (isSuspendedByUid() || isSuspendedByEmail());
+    }
+
+    function isActiveUser() {
+      return request.auth != null && isVerifiedMember() && !isSuspended();
+    }
+
     function isManagerByUid() {
       return request.auth != null
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
@@ -29,60 +63,97 @@ service cloud.firestore {
     }
 
     function isGuideAdmin() {
-      return isMaster() || isManagerByUid() || isManagerByEmail();
+      return isMaster() || (isActiveUser() && (isManagerByUid() || isManagerByEmail()));
     }
 
-    // 사용자 프로필 및 권한 컬렉션 (마스터는 전체 조회 및 권한 부여/회수 가능)
+    function targetIsMaster(data) {
+      return data.get('emailLower', '') == '0427paul@gmail.com'
+        || data.get('role', '') == 'master';
+    }
+
+    function targetIsManager(data) {
+      return data.get('role', '') == 'manager'
+        || (data.get('emailLower', '') != ''
+            && exists(/databases/$(database)/documents/manager_emails/$(data.get('emailLower', ''))));
+    }
+
+    // 사용자 프로필 및 권한 컬렉션
+    // - 마스터: 전체 조회, 매니저 권한 부여/회수, 매니저·일반회원 활동정지/해제 (마스터 본인은 정지 불가)
+    // - 매니저: 전체 조회, 일반회원만 활동정지/해제 가능 (마스터·매니저 정지 및 role 변경 절대 불가)
+    // - 본인: 정지 여부 확인용 get만 허용, 활성 사용자만 본인 프로필 동기화 가능(role/suspended 변경 불가)
     match /users/{userId} {
-      allow get: if isMaster()
-        || (request.auth != null && request.auth.uid == userId);
-      allow list: if isMaster();
+      allow get: if isGuideAdmin()
+        || (isVerifiedMember() && request.auth.uid == userId);
+      allow list: if isGuideAdmin();
 
       allow create: if isMaster()
-        || (request.auth != null
+        || (isActiveUser()
             && request.auth.uid == userId
             && request.resource.data.uid == request.auth.uid
             && hasAuthEmail()
             && request.resource.data.email is string
             && request.resource.data.emailLower is string
             && request.resource.data.emailLower == authEmailLower()
-            && request.resource.data.role == 'member');
+            && request.resource.data.role == 'member'
+            && request.resource.data.get('suspended', false) == false);
 
-      allow update: if isMaster()
-        || (request.auth != null
+      allow update: if (isMaster()
+            && !(targetIsMaster(resource.data)
+                 && request.resource.data.get('suspended', false) == true))
+        || (isGuideAdmin()
+            && !isMaster()
+            && request.auth.uid != userId
+            && !targetIsMaster(resource.data)
+            && !targetIsManager(resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['suspended', 'suspendedReason', 'suspendedAt', 'suspendedBy']))
+        || (isActiveUser()
             && request.auth.uid == userId
             && request.resource.data.uid == resource.data.uid
             && request.resource.data.role == resource.data.role
+            && request.resource.data.get('suspended', false) == resource.data.get('suspended', false)
             && hasAuthEmail()
             && request.resource.data.emailLower == authEmailLower());
 
       allow delete: if false;
     }
 
-    // 이메일 기준 매니저 사전 지정 컬렉션 (아직 재로그인하지 않은 기존 가입자 지원)
+    // 이메일 기준 매니저 사전 지정 컬렉션 (마스터만 지정/해제 가능, 매니저는 판별용 읽기만 가능)
     match /manager_emails/{emailLower} {
-      allow get: if isMaster()
-        || (hasAuthEmail() && authEmailLower() == emailLower);
-      allow list, create, update, delete: if isMaster();
+      allow get: if isGuideAdmin()
+        || (isVerifiedMember() && authEmailLower() == emailLower);
+      allow list: if isGuideAdmin();
+      allow create, update, delete: if isMaster();
     }
 
-    // 사용자별 학과 업무 컬렉션 (uid 기반 격리)
+    // 이메일 기준 활동정지 컬렉션 (정지 계정의 로그인/재가입 차단용, 마스터 이메일은 정지 절대 불가)
+    match /suspended_emails/{emailLower} {
+      allow get: if isGuideAdmin()
+        || (isVerifiedMember() && authEmailLower() == emailLower);
+      allow list: if isGuideAdmin();
+      allow create, update, delete: if emailLower != '0427paul@gmail.com'
+        && (isMaster()
+            || (isGuideAdmin()
+                && !exists(/databases/$(database)/documents/manager_emails/$(emailLower))));
+    }
+
+    // 사용자별 학과 업무 컬렉션 (활성 사용자 + uid 기반 격리)
     match /tasks/{taskId} {
-      allow read, delete: if request.auth != null
+      allow read, delete: if isActiveUser()
         && request.auth.uid == resource.data.uid;
-      allow create: if request.auth != null
+      allow create: if isActiveUser()
         && request.auth.uid == request.resource.data.uid;
-      allow update: if request.auth != null
+      allow update: if isActiveUser()
         && request.auth.uid == resource.data.uid
         && request.auth.uid == request.resource.data.uid;
     }
 
-    // 공유 업무 가이드 컬렉션 (전체 열람 가능, 작성자 또는 마스터/매니저가 수정·삭제 가능)
+    // 공유 업무 가이드 컬렉션 (활성 사용자 전체 열람, 작성자 또는 활성 마스터/매니저 수정·삭제)
     match /guides/{guideId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null
+      allow read: if isActiveUser();
+      allow create: if isActiveUser()
         && request.auth.uid == request.resource.data.uid;
-      allow update: if request.auth != null
+      allow update: if isActiveUser()
         && (
           (request.auth.uid == resource.data.uid
             && request.auth.uid == request.resource.data.uid)
@@ -90,17 +161,17 @@ service cloud.firestore {
             && (!('uid' in resource.data)
               || request.resource.data.uid == resource.data.uid))
         );
-      allow delete: if request.auth != null
+      allow delete: if isActiveUser()
         && (request.auth.uid == resource.data.uid || isGuideAdmin());
     }
 
-    // AI 업무 도우미 실행 로그 컬렉션 (작성자 본인 생성·피드백 수정 가능, 열람은 본인 또는 마스터만)
+    // AI 업무 도우미 실행 로그 컬렉션 (활성 사용자 본인 생성·피드백 수정, 열람은 본인 또는 마스터만)
     match /rag_logs/{logId} {
       allow read: if isMaster()
-        || (request.auth != null && request.auth.uid == resource.data.user_uid);
-      allow create: if request.auth != null
+        || (isActiveUser() && request.auth.uid == resource.data.user_uid);
+      allow create: if isActiveUser()
         && request.auth.uid == request.resource.data.user_uid;
-      allow update: if request.auth != null
+      allow update: if isActiveUser()
         && request.auth.uid == resource.data.user_uid
         && request.resource.data.user_uid == resource.data.user_uid;
       allow delete: if isMaster();

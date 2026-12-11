@@ -97,6 +97,7 @@ export function createTasksController({
     status: "all",
     tag: "all",
     sort: "dueDateAsc",
+    listTab: "active", // "active" (미완료) | "done" (완료됨) | "all" (전체)
   };
 
   const els = {
@@ -123,8 +124,16 @@ export function createTasksController({
     // Calendar & list
     calendarEl: document.getElementById("calendar"),
     listCount: document.getElementById("task-list-count"),
+    tabActive: document.getElementById("task-tab-active"),
+    tabDone: document.getElementById("task-tab-done"),
+    tabAll: document.getElementById("task-tab-all"),
+    tabActiveCount: document.getElementById("task-tab-active-count"),
+    tabDoneCount: document.getElementById("task-tab-done-count"),
+    tabAllCount: document.getElementById("task-tab-all-count"),
     listContainer: document.getElementById("task-list"),
     emptyState: document.getElementById("task-empty-state"),
+    emptyTitle: document.getElementById("task-empty-title"),
+    emptyDesc: document.getElementById("task-empty-desc"),
 
     // Task form modal
     formTitle: document.getElementById("task-form-title"),
@@ -356,17 +365,106 @@ export function createTasksController({
     calendar.addEventSource(events);
   }
 
-  function renderTaskList(filteredTasks) {
-    els.listCount.textContent = String(filteredTasks.length);
+  function getSearchAndTagFilteredTasks() {
+    const keyword = filters.search.trim().toLowerCase();
+    return tasks.filter((task) => {
+      if (
+        filters.tag !== "all" &&
+        !(task.tags || []).some((t) => t.toLowerCase() === filters.tag.toLowerCase())
+      ) {
+        return false;
+      }
+      if (keyword) {
+        const haystack = [task.title, task.description, ...(task.tags || [])]
+          .join(" ")
+          .toLowerCase();
+        if (!haystack.includes(keyword)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderListTabs() {
+    const countSource = getSearchAndTagFilteredTasks();
+    const activeCount = countSource.filter((t) => t.status !== "done").length;
+    const doneCount = countSource.filter((t) => t.status === "done").length;
+    const allCount = countSource.length;
+
+    if (els.tabActiveCount) els.tabActiveCount.textContent = String(activeCount);
+    if (els.tabDoneCount) els.tabDoneCount.textContent = String(doneCount);
+    if (els.tabAllCount) els.tabAllCount.textContent = String(allCount);
+
+    const tabs = [
+      [els.tabActive, "active"],
+      [els.tabDone, "done"],
+      [els.tabAll, "all"],
+    ];
+    for (const [btn, key] of tabs) {
+      if (!btn) continue;
+      const isSelected = filters.listTab === key;
+      btn.classList.toggle("active", isSelected);
+      btn.setAttribute("aria-selected", String(isSelected));
+    }
+  }
+
+  function applyListTabFilter(baseFilteredTasks) {
+    if (filters.listTab === "active") {
+      return baseFilteredTasks.filter((t) => t.status !== "done");
+    }
+    if (filters.listTab === "done") {
+      return baseFilteredTasks.filter((t) => t.status === "done");
+    }
+    return baseFilteredTasks;
+  }
+
+  function setListTab(nextTab) {
+    filters.listTab = nextTab;
+    // 상단 상태 드롭다운과 탭이 충돌하지 않도록 자동 보정
+    if (nextTab === "done" && (filters.status === "todo" || filters.status === "in_progress")) {
+      filters.status = "all";
+      if (els.statusFilter) els.statusFilter.value = "all";
+    } else if (nextTab === "active" && filters.status === "done") {
+      filters.status = "all";
+      if (els.statusFilter) els.statusFilter.value = "all";
+    } else if (nextTab === "all" && filters.status !== "all") {
+      filters.status = "all";
+      if (els.statusFilter) els.statusFilter.value = "all";
+    }
+    render();
+  }
+
+  function renderTaskList(baseFilteredTasks) {
+    renderListTabs();
+    const visibleTasks = applyListTabFilter(baseFilteredTasks);
+
+    els.listCount.textContent = String(visibleTasks.length);
     els.listContainer.innerHTML = "";
 
-    if (!filteredTasks.length) {
+    if (!visibleTasks.length) {
       els.emptyState.classList.remove("hidden");
+      if (els.emptyTitle && els.emptyDesc) {
+        if (filters.listTab === "done") {
+          els.emptyTitle.textContent = "완료된 업무가 없습니다.";
+          els.emptyDesc.textContent =
+            "진행 중인 업무의 체크박스를 눌러 완료 처리하면 이 탭에서 다시 찾아볼 수 있습니다.";
+          if (els.btnEmptyAdd) els.btnEmptyAdd.classList.add("hidden");
+        } else if (filters.listTab === "active" && tasks.some((t) => t.status === "done")) {
+          els.emptyTitle.textContent = "진행 중인 업무를 모두 완료했습니다!";
+          els.emptyDesc.textContent =
+            "새 업무를 등록하거나 오른쪽 '완료됨' 탭에서 이전 완료 내역을 확인할 수 있습니다.";
+          if (els.btnEmptyAdd) els.btnEmptyAdd.classList.remove("hidden");
+        } else {
+          els.emptyTitle.textContent = "표시할 학과 업무가 없습니다.";
+          els.emptyDesc.innerHTML =
+            "새 업무를 등록하거나 상단의 <strong>샘플 추가</strong> 버튼으로 예시를 확인해보세요.";
+          if (els.btnEmptyAdd) els.btnEmptyAdd.classList.remove("hidden");
+        }
+      }
       return;
     }
     els.emptyState.classList.add("hidden");
 
-    for (const task of filteredTasks) {
+    for (const task of visibleTasks) {
       const isDone = task.status === "done";
       const dday = getDDayInfo(task.dueDate, task.status);
       const matchedGuides = findGuidesByTags(task.tags || []);
@@ -774,8 +872,23 @@ export function createTasksController({
 
   els.statusFilter.addEventListener("change", (e) => {
     filters.status = e.target.value;
+    if (filters.status === "done") {
+      filters.listTab = "done";
+    } else if (filters.status === "todo" || filters.status === "in_progress") {
+      filters.listTab = "active";
+    }
     render();
   });
+
+  if (els.tabActive) {
+    els.tabActive.addEventListener("click", () => setListTab("active"));
+  }
+  if (els.tabDone) {
+    els.tabDone.addEventListener("click", () => setListTab("done"));
+  }
+  if (els.tabAll) {
+    els.tabAll.addEventListener("click", () => setListTab("all"));
+  }
 
   els.tagFilter.addEventListener("change", (e) => {
     filters.tag = e.target.value;

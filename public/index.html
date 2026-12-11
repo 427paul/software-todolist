@@ -8,7 +8,7 @@
     rel="stylesheet"
     href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css"
   />
-  <link rel="stylesheet" href="css/style.css?v=20261211-4" />
+  <link rel="stylesheet" href="css/style.css?v=20261211-7" />
   <!-- FullCalendar v6 Global Bundle & Korean Locale (CDN) -->
   <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales/ko.global.min.js" defer></script>
@@ -48,16 +48,29 @@
         </button>
       </div>
 
+      <div id="auth-verify-box" class="auth-verify-box hidden" role="status" aria-live="polite">
+        <p class="auth-verify-title">세종대 이메일 인증이 필요합니다</p>
+        <p class="auth-verify-desc">
+          <strong id="auth-verify-email"></strong> 메일함(스팸함 포함)으로 발송된 인증 링크를 클릭한 뒤 아래 <strong>인증 완료 확인</strong> 버튼을 눌러주세요.
+        </p>
+        <div class="auth-verify-actions">
+          <button id="btn-auth-verify-check" type="button" class="btn btn-primary btn-sm">인증 완료 확인</button>
+          <button id="btn-auth-verify-resend" type="button" class="btn btn-outline btn-sm">인증 메일 다시 보내기</button>
+          <button id="btn-auth-verify-signout" type="button" class="btn btn-ghost btn-sm">다른 계정으로 로그인</button>
+        </div>
+      </div>
+
       <form id="auth-form" class="auth-form" novalidate>
         <div class="form-group">
-          <label for="auth-email">이메일</label>
+          <label for="auth-email">세종대 교직원 이메일</label>
           <input
             id="auth-email"
             type="email"
-            placeholder="example@university.ac.kr"
+            placeholder="name@sejong.ac.kr"
             autocomplete="email"
             required
           />
+          <p id="auth-email-hint" class="field-hint">세종대학교 교직원 이메일(@sejong.ac.kr)로 로그인하세요.</p>
         </div>
 
         <div class="form-group">
@@ -223,13 +236,24 @@
 
           <!-- 리스트 패널 -->
           <div id="list-panel" class="panel list-panel">
-            <div class="panel-header">
+            <div class="panel-header list-panel-header">
               <h2 class="panel-title">업무 리스트 <span id="task-list-count" class="count-pill">0</span></h2>
+              <div class="segmented-control task-list-tabs" role="tablist" aria-label="완료 여부 탭">
+                <button id="task-tab-active" type="button" class="seg-btn active" role="tab" aria-selected="true" data-list-tab="active">
+                  진행 중 <span id="task-tab-active-count" class="tab-count">0</span>
+                </button>
+                <button id="task-tab-done" type="button" class="seg-btn" role="tab" aria-selected="false" data-list-tab="done">
+                  완료됨 <span id="task-tab-done-count" class="tab-count">0</span>
+                </button>
+                <button id="task-tab-all" type="button" class="seg-btn" role="tab" aria-selected="false" data-list-tab="all">
+                  전체 <span id="task-tab-all-count" class="tab-count">0</span>
+                </button>
+              </div>
             </div>
             <div id="task-list" class="task-list"></div>
             <div id="task-empty-state" class="empty-state hidden">
-              <p class="empty-title">표시할 학과 업무가 없습니다.</p>
-              <p class="empty-desc">새 업무를 등록하거나 상단의 <strong>샘플 추가</strong> 버튼으로 예시를 확인해보세요.</p>
+              <p id="task-empty-title" class="empty-title">표시할 학과 업무가 없습니다.</p>
+              <p id="task-empty-desc" class="empty-desc">새 업무를 등록하거나 상단의 <strong>샘플 추가</strong> 버튼으로 예시를 확인해보세요.</p>
               <button id="btn-empty-add-task" type="button" class="btn btn-primary btn-sm">+ 첫 업무 등록하기</button>
             </div>
           </div>
@@ -264,13 +288,30 @@
               <option value="행사/세미나">행사/세미나</option>
               <option value="기타">기타</option>
             </select>
-            <select id="guide-tag-filter" class="input-control" aria-label="가이드 태그 필터">
-              <option value="all">전체 태그</option>
-            </select>
           </div>
         </div>
 
-        <div id="guide-tag-chips" class="tag-filter-bar" aria-label="가이드 태그 빠른 필터"></div>
+        <!-- 가이드 태그 선택 패널 (AI 업무 도우미와 동일한 분류 탭 + 동의어 검색 방식) -->
+        <div class="panel guide-tag-selector-panel">
+          <div class="guide-tag-selector-top">
+            <div class="guide-selected-row">
+              <span class="guide-tag-selector-title">선택된 태그 <span id="guide-result-count" class="count-pill">0건</span></span>
+              <div id="guide-selected-tags" class="guide-selected-tags"></div>
+            </div>
+            <div class="guide-tag-selector-controls">
+              <input
+                id="guide-tag-search"
+                type="search"
+                class="input-control rag-tag-search"
+                placeholder="태그·동의어 검색 (예: 법카, PC, 특강) + Enter"
+                aria-label="가이드 태그 검색"
+              />
+              <button id="btn-guide-clear-tags" type="button" class="btn btn-ghost btn-sm hidden">태그 초기화</button>
+            </div>
+          </div>
+          <div id="guide-tag-groups" class="rag-tag-groups" role="tablist" aria-label="가이드 태그 분류"></div>
+          <div id="guide-tag-chips" class="rag-tag-pool" aria-label="가이드 태그 선택"></div>
+        </div>
 
         <div id="guide-list" class="guide-grid"></div>
         <div id="guide-empty-state" class="empty-state hidden">
@@ -474,12 +515,12 @@
         </div>
       </section>
 
-      <!-- ========== 4. 마스터 전용 계정 / 권한 관리 섹션 ========== -->
+      <!-- ========== 4. 마스터/매니저 계정 / 권한 관리 섹션 ========== -->
       <section id="section-admin" class="content-section hidden">
         <div class="section-intro">
           <div>
             <h2>계정 / 권한 관리</h2>
-            <p>가입된 계정을 검색·조회하고, 다른 구성원의 업무 가이드를 수정·삭제할 수 있는 <strong>매니저</strong> 권한을 부여하거나 회수합니다.</p>
+            <p id="admin-intro-desc">가입된 계정을 검색·조회하고, 매니저 권한 부여·회수 및 특정 계정의 활동 정지·해제를 관리합니다.</p>
           </div>
         </div>
 
@@ -501,10 +542,14 @@
             <span class="stat-label">일반 회원</span>
             <strong id="admin-stat-member" class="stat-value text-slate">0</strong>
           </div>
+          <div class="stat-card">
+            <span class="stat-label">활동 정지</span>
+            <strong id="admin-stat-suspended" class="stat-value text-danger">0</strong>
+          </div>
         </div>
 
-        <!-- 이메일로 매니저 사전 지정 (미접속 기존 가입자 지원) -->
-        <div class="panel admin-preassign-panel">
+        <!-- 이메일로 매니저 사전 지정 (마스터 전용) -->
+        <div id="admin-preassign-panel" class="panel admin-preassign-panel">
           <div class="panel-header admin-preassign-header">
             <div>
               <h3 class="panel-title">이메일로 매니저 지정</h3>
@@ -533,7 +578,7 @@
               id="admin-user-search"
               type="search"
               class="input-control search-input"
-              placeholder="이메일, UID, 권한으로 계정 검색..."
+              placeholder="이메일, UID, 권한, 정지 사유 검색..."
               aria-label="계정 검색"
             />
             <select id="admin-role-filter" class="input-control" aria-label="권한 필터">
@@ -541,6 +586,7 @@
               <option value="master">마스터</option>
               <option value="manager">매니저</option>
               <option value="member">일반 회원</option>
+              <option value="suspended">활동 정지</option>
             </select>
           </div>
         </div>
@@ -800,6 +846,6 @@
   </div>
 
   <!-- ES Module 진입점 -->
-  <script type="module" src="js/app.js?v=20261211-4"></script>
+  <script type="module" src="js/app.js?v=20261211-7"></script>
 </body>
 </html>
