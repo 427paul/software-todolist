@@ -1747,6 +1747,145 @@ textarea {
   font-size: 0.76rem;
 }
 
+/* 업무 리스트 진행 중 / 완료됨 탭 */
+.list-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.task-list-tabs {
+  flex-shrink: 0;
+}
+
+.task-list-tabs .seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  font-size: 0.8rem;
+}
+
+.tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.task-list-tabs .seg-btn.active .tab-count {
+  background: rgba(255, 255, 255, 0.25);
+  color: #fff;
+}
+
+/* 업무 가이드 탭 카테고리 태그 선택 패널 */
+.guide-tag-selector-panel {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+}
+
+.guide-tag-selector-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.guide-selected-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.guide-tag-selector-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.guide-selected-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.guide-tag-selector-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 활동정지 상태 배지 및 행 강조 */
+.text-danger {
+  color: var(--danger, #dc2626);
+}
+
+.badge-suspended {
+  background: #fee2e2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.user-row.is-suspended {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.user-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* 이메일 인증 대기 안내 박스 */
+.auth-verify-box {
+  margin-bottom: 16px;
+  padding: 14px;
+  border: 1px solid #93c5fd;
+  border-radius: var(--radius-sm);
+  background: #eff6ff;
+}
+
+.auth-verify-title {
+  margin: 0 0 6px;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #1d4ed8;
+}
+
+.auth-verify-desc {
+  margin: 0 0 12px;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: #1e3a8a;
+}
+
+.auth-verify-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 #rag-question {
   min-height: 136px;
 }
@@ -1828,7 +1967,7 @@ textarea {
 
 /* ==================== 마스터 계정/권한 관리 섹션 ==================== */
 .admin-stats-grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .admin-preassign-panel {

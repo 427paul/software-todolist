@@ -10,13 +10,18 @@ import {
   updateDoc,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db } from "./firebase-config.js";
-import { canManageGuides } from "./admin.js?v=20261211-4";
+import { canManageGuides } from "./admin.js?v=20261211-8";
 import {
   escapeHtml,
   parseTags,
   renderFormattedContent,
   stripFormattingForPreview,
 } from "./format.js";
+import {
+  TAG_GROUPS,
+  classifyTagGroup,
+  matchesTagSearch,
+} from "./tag-taxonomy.js?v=20261211-8";
 
 function formatTimestamp(ts) {
   if (!ts) return "";
@@ -98,13 +103,19 @@ export function createGuidesController({
   const filters = {
     search: "",
     category: "all",
-    tag: "all",
+    selectedTags: new Set(),
+    tagSearch: "",
+    activeTagGroup: "budget",
   };
 
   const els = {
     searchInput: document.getElementById("guide-search"),
     categoryFilter: document.getElementById("guide-category-filter"),
-    tagFilter: document.getElementById("guide-tag-filter"),
+    resultCount: document.getElementById("guide-result-count"),
+    selectedTagsWrap: document.getElementById("guide-selected-tags"),
+    tagSearchInput: document.getElementById("guide-tag-search"),
+    btnClearTags: document.getElementById("btn-guide-clear-tags"),
+    tagGroupsWrap: document.getElementById("guide-tag-groups"),
     tagChips: document.getElementById("guide-tag-chips"),
     listContainer: document.getElementById("guide-list"),
     emptyState: document.getElementById("guide-empty-state"),
@@ -119,6 +130,8 @@ export function createGuidesController({
     inputTitle: document.getElementById("guide-title"),
     inputCategory: document.getElementById("guide-category"),
     inputTags: document.getElementById("guide-tags"),
+    formTagSearch: document.getElementById("guide-form-tag-search"),
+    formTagGroups: document.getElementById("guide-form-tag-groups"),
     tagSuggestions: document.getElementById("guide-tag-suggestions"),
     inputContent: document.getElementById("guide-content"),
     inputLinks: document.getElementById("guide-links"),
@@ -214,11 +227,13 @@ export function createGuidesController({
       if (filters.category !== "all" && guide.category !== filters.category) {
         return false;
       }
-      if (
-        filters.tag !== "all" &&
-        !(guide.tags || []).some((t) => t.toLowerCase() === filters.tag.toLowerCase())
-      ) {
-        return false;
+      if (filters.selectedTags.size > 0) {
+        const guideTagsLower = new Set((guide.tags || []).map((t) => t.toLowerCase()));
+        for (const selectedTag of filters.selectedTags) {
+          if (!guideTagsLower.has(selectedTag.toLowerCase())) {
+            return false;
+          }
+        }
       }
       if (isCommaTagSearch || isHashTagSearch) {
         if (tagTerms.length) {
@@ -244,51 +259,134 @@ export function createGuidesController({
     });
   }
 
+  function getVisibleGuideTags(allTags) {
+    const query = filters.tagSearch.trim();
+    if (query) {
+      return allTags.filter((tag) => matchesTagSearch(tag, query));
+    }
+    if (filters.activeTagGroup === "all") return allTags;
+    return allTags.filter((tag) => classifyTagGroup(tag) === filters.activeTagGroup);
+  }
+
+  function renderTagGroups(allTags) {
+    if (!els.tagGroupsWrap) return;
+    els.tagGroupsWrap.innerHTML = "";
+
+    const groupEntries = [
+      ...TAG_GROUPS.map((g) => ({
+        id: g.id,
+        label: g.label,
+        tags: allTags.filter((t) => classifyTagGroup(t) === g.id),
+      })),
+      { id: "all", label: "전체", tags: allTags },
+    ];
+
+    const isSearching = Boolean(filters.tagSearch.trim());
+
+    for (const grp of groupEntries) {
+      if (grp.id !== "all" && !grp.tags.length) continue;
+      const selectedCount = grp.tags.filter((t) => filters.selectedTags.has(t)).length;
+      const isActive = !isSearching && filters.activeTagGroup === grp.id;
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.role = "tab";
+      btn.setAttribute("aria-selected", String(isActive));
+      btn.className = `rag-tag-group-tab${isActive ? " active" : ""}`;
+
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = grp.label;
+      btn.appendChild(labelSpan);
+
+      const countSpan = document.createElement("span");
+      countSpan.className = "rag-tag-group-badge";
+      countSpan.textContent = String(grp.tags.length);
+      btn.appendChild(countSpan);
+
+      if (selectedCount > 0 && grp.id !== "all") {
+        const selSpan = document.createElement("span");
+        selSpan.className = "rag-tag-group-selected-dot";
+        selSpan.title = `${selectedCount}개 선택됨`;
+        selSpan.textContent = String(selectedCount);
+        btn.appendChild(selSpan);
+      }
+
+      btn.addEventListener("click", () => {
+        filters.activeTagGroup = grp.id;
+        if (filters.tagSearch.trim()) {
+          filters.tagSearch = "";
+          if (els.tagSearchInput) els.tagSearchInput.value = "";
+        }
+        renderTagFilters();
+      });
+
+      els.tagGroupsWrap.appendChild(btn);
+    }
+  }
+
   function renderTagFilters() {
     const tags = getAllGuideTags();
+    const tagSet = new Set(tags);
 
-    // 셀렉트 박스 갱신
-    const prevValue = filters.tag;
-    els.tagFilter.innerHTML = `<option value="all">전체 태그</option>`;
-    for (const tag of tags) {
-      const option = document.createElement("option");
-      option.value = tag;
-      option.textContent = `#${tag}`;
-      els.tagFilter.appendChild(option);
-    }
-    if (prevValue !== "all" && tags.some((t) => t === prevValue)) {
-      els.tagFilter.value = prevValue;
-    } else {
-      filters.tag = "all";
-      els.tagFilter.value = "all";
+    // 더 이상 존재하지 않는 태그 정리
+    for (const selected of [...filters.selectedTags]) {
+      if (!tagSet.has(selected)) {
+        filters.selectedTags.delete(selected);
+      }
     }
 
-    // 빠른 칩 바 갱신
-    if (!tags.length) {
-      els.tagChips.innerHTML = "";
+    // 선택된 태그 바 렌더링
+    if (els.selectedTagsWrap) {
+      els.selectedTagsWrap.innerHTML = "";
+      const selectedArr = [...filters.selectedTags];
+      if (!selectedArr.length) {
+        els.selectedTagsWrap.innerHTML =
+          '<span class="meta-subtle">선택 없음 (전체 표시)</span>';
+        if (els.btnClearTags) els.btnClearTags.classList.add("hidden");
+      } else {
+        if (els.btnClearTags) els.btnClearTags.classList.remove("hidden");
+        for (const tag of selectedArr) {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "tag-chip active";
+          chip.textContent = `#${tag} ×`;
+          chip.title = "클릭하여 선택 해제";
+          chip.addEventListener("click", () => {
+            filters.selectedTags.delete(tag);
+            render();
+          });
+          els.selectedTagsWrap.appendChild(chip);
+        }
+      }
+    }
+
+    // 분류 탭 렌더링
+    renderTagGroups(tags);
+
+    // 태그 풀 렌더링
+    if (!els.tagChips) return;
+    const visibleTags = getVisibleGuideTags(tags);
+    els.tagChips.innerHTML = "";
+
+    if (!visibleTags.length) {
+      els.tagChips.innerHTML =
+        '<span class="meta-subtle">일치하는 태그가 없습니다. 다른 키워드(예: 법카, PC, 특강)로 검색해보세요.</span>';
       return;
     }
 
-    els.tagChips.innerHTML = "";
-    const allChip = document.createElement("button");
-    allChip.type = "button";
-    allChip.className = `tag-chip${filters.tag === "all" ? " active" : ""}`;
-    allChip.textContent = "전체";
-    allChip.addEventListener("click", () => {
-      filters.tag = "all";
-      els.tagFilter.value = "all";
-      render();
-    });
-    els.tagChips.appendChild(allChip);
-
-    for (const tag of tags) {
+    for (const tag of visibleTags) {
+      const isSelected = filters.selectedTags.has(tag);
       const chip = document.createElement("button");
       chip.type = "button";
-      chip.className = `tag-chip${filters.tag === tag ? " active" : ""}`;
+      chip.className = `tag-chip${isSelected ? " active" : ""}`;
       chip.textContent = `#${tag}`;
+      chip.setAttribute("aria-pressed", String(isSelected));
       chip.addEventListener("click", () => {
-        filters.tag = filters.tag === tag ? "all" : tag;
-        els.tagFilter.value = filters.tag;
+        if (filters.selectedTags.has(tag)) {
+          filters.selectedTags.delete(tag);
+        } else {
+          filters.selectedTags.add(tag);
+        }
         render();
       });
       els.tagChips.appendChild(chip);
@@ -299,6 +397,9 @@ export function createGuidesController({
     renderTagFilters();
 
     const filtered = getFilteredGuides();
+    if (els.resultCount) {
+      els.resultCount.textContent = `${filtered.length}건`;
+    }
     els.listContainer.innerHTML = "";
 
     if (!filtered.length) {
@@ -355,23 +456,95 @@ export function createGuidesController({
     }
   }
 
-  function renderTagSuggestions() {
-    const tags = getSuggestedTags();
-    els.tagSuggestions.innerHTML = "";
-    if (!tags.length) return;
+  const formTagState = {
+    activeGroup: "budget",
+    search: "",
+  };
 
-    for (const tag of tags.slice(0, 14)) {
+  function toggleTagInFormInput(tag) {
+    const current = parseTags(els.inputTags.value);
+    const targetLower = tag.toLowerCase();
+    const idx = current.findIndex((t) => t.toLowerCase() === targetLower);
+    if (idx >= 0) {
+      current.splice(idx, 1);
+    } else {
+      current.push(tag);
+    }
+    els.inputTags.value = current.join(", ");
+    renderTagSuggestions();
+  }
+
+  function getVisibleFormTags(allTags) {
+    const q = formTagState.search.trim();
+    if (q) {
+      return allTags.filter((tag) => matchesTagSearch(tag, q));
+    }
+    if (formTagState.activeGroup === "all") return allTags;
+    return allTags.filter((tag) => classifyTagGroup(tag) === formTagState.activeGroup);
+  }
+
+  function renderTagSuggestions() {
+    const allTags = getSuggestedTags();
+    const currentLowerSet = new Set(
+      parseTags(els.inputTags.value).map((t) => t.toLowerCase())
+    );
+
+    if (els.formTagGroups) {
+      els.formTagGroups.innerHTML = "";
+      const groupEntries = [
+        ...TAG_GROUPS.map((g) => ({
+          id: g.id,
+          label: g.label,
+          tags: allTags.filter((t) => classifyTagGroup(t) === g.id),
+        })),
+        { id: "all", label: "전체", tags: allTags },
+      ];
+      const isSearching = Boolean(formTagState.search.trim());
+      for (const grp of groupEntries) {
+        if (grp.id !== "all" && !grp.tags.length) continue;
+        const selCount = grp.tags.filter((t) =>
+          currentLowerSet.has(t.toLowerCase())
+        ).length;
+        const isActive = !isSearching && formTagState.activeGroup === grp.id;
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.role = "tab";
+        btn.setAttribute("aria-selected", String(isActive));
+        btn.className = `rag-tag-group-tab${isActive ? " active" : ""}`;
+        btn.innerHTML = `<span>${escapeHtml(grp.label)}</span><span class="rag-tag-group-badge">${grp.tags.length}</span>${
+          selCount > 0 && grp.id !== "all"
+            ? `<span class="rag-tag-group-selected-dot">${selCount}</span>`
+            : ""
+        }`;
+        btn.addEventListener("click", () => {
+          formTagState.activeGroup = grp.id;
+          if (formTagState.search.trim()) {
+            formTagState.search = "";
+            if (els.formTagSearch) els.formTagSearch.value = "";
+          }
+          renderTagSuggestions();
+        });
+        els.formTagGroups.appendChild(btn);
+      }
+    }
+
+    els.tagSuggestions.innerHTML = "";
+    const visibleTags = getVisibleFormTags(allTags);
+    if (!visibleTags.length) {
+      els.tagSuggestions.innerHTML =
+        '<span class="meta-subtle">일치하는 태그가 없습니다. 직접 입력란에 쉼표로 추가할 수도 있습니다.</span>';
+      return;
+    }
+
+    for (const tag of visibleTags) {
+      const isSelected = currentLowerSet.has(tag.toLowerCase());
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "tag-suggest-btn";
-      btn.textContent = `+ #${tag}`;
-      btn.addEventListener("click", () => {
-        const current = parseTags(els.inputTags.value);
-        if (!current.some((t) => t.toLowerCase() === tag.toLowerCase())) {
-          current.push(tag);
-          els.inputTags.value = current.join(", ");
-        }
-      });
+      btn.className = `tag-chip${isSelected ? " active" : ""}`;
+      btn.textContent = isSelected ? `#${tag} ✓` : `#${tag}`;
+      btn.setAttribute("aria-pressed", String(isSelected));
+      btn.addEventListener("click", () => toggleTagInFormInput(tag));
       els.tagSuggestions.appendChild(btn);
     }
   }
@@ -381,6 +554,9 @@ export function createGuidesController({
     els.inputId.value = "";
     els.formTitle.textContent = "새 업무 가이드 작성";
     els.formSubmit.textContent = "저장";
+    formTagState.activeGroup = "budget";
+    formTagState.search = "";
+    if (els.formTagSearch) els.formTagSearch.value = "";
     if (presetTags.length) {
       els.inputTags.value = presetTags.join(", ");
     }
@@ -405,6 +581,9 @@ export function createGuidesController({
     els.inputTags.value = (guide.tags || []).join(", ");
     els.inputContent.value = guide.content || "";
     els.inputLinks.value = guide.links || "";
+    formTagState.activeGroup = "budget";
+    formTagState.search = "";
+    if (els.formTagSearch) els.formTagSearch.value = "";
     renderTagSuggestions();
     openModal("guide-form-modal");
     els.inputTitle.focus();
@@ -710,10 +889,61 @@ export function createGuidesController({
     render();
   });
 
-  els.tagFilter.addEventListener("change", (e) => {
-    filters.tag = e.target.value;
-    render();
-  });
+  if (els.tagSearchInput) {
+    els.tagSearchInput.addEventListener("input", (e) => {
+      filters.tagSearch = e.target.value;
+      renderTagFilters();
+    });
+    els.tagSearchInput.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      const query = filters.tagSearch.trim();
+      if (!query) return;
+      e.preventDefault();
+      const matches = getVisibleGuideTags(getAllGuideTags());
+      if (!matches.length) return;
+      const firstTag = matches[0];
+      if (filters.selectedTags.has(firstTag)) {
+        filters.selectedTags.delete(firstTag);
+      } else {
+        filters.selectedTags.add(firstTag);
+      }
+      filters.tagSearch = "";
+      els.tagSearchInput.value = "";
+      render();
+    });
+  }
+
+  if (els.btnClearTags) {
+    els.btnClearTags.addEventListener("click", () => {
+      filters.selectedTags.clear();
+      render();
+    });
+  }
+
+  if (els.inputTags) {
+    els.inputTags.addEventListener("input", () => {
+      renderTagSuggestions();
+    });
+  }
+
+  if (els.formTagSearch) {
+    els.formTagSearch.addEventListener("input", (e) => {
+      formTagState.search = e.target.value;
+      renderTagSuggestions();
+    });
+    els.formTagSearch.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      const q = formTagState.search.trim();
+      if (!q) return;
+      e.preventDefault();
+      const matches = getVisibleFormTags(getSuggestedTags());
+      if (!matches.length) return;
+      toggleTagInFormInput(matches[0]);
+      formTagState.search = "";
+      els.formTagSearch.value = "";
+      renderTagSuggestions();
+    });
+  }
 
   els.btnAdd.addEventListener("click", () => openCreateModal());
   els.btnEmptyAdd.addEventListener("click", () => openCreateModal());
