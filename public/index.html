@@ -8,7 +8,7 @@
     rel="stylesheet"
     href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css"
   />
-  <link rel="stylesheet" href="css/style.css?v=20261211-8" />
+  <link rel="stylesheet" href="css/style.css?v=20261214-2" />
   <!-- FullCalendar v6 Global Bundle & Korean Locale (CDN) -->
   <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales/ko.global.min.js" defer></script>
@@ -224,11 +224,18 @@
                 <h2 class="panel-title">업무 캘린더</h2>
                 <p class="panel-desc">일정을 클릭해 상세 정보와 연동 가이드를 확인하고, 날짜를 클릭해 새 업무를 추가하세요.</p>
               </div>
-              <div class="calendar-legend">
-                <span class="legend-item"><i class="dot dot-todo"></i>예정</span>
-                <span class="legend-item"><i class="dot dot-progress"></i>진행 중</span>
-                <span class="legend-item"><i class="dot dot-done"></i>완료</span>
-                <span class="legend-item"><i class="dot dot-high"></i>높음</span>
+              <div class="calendar-header-controls">
+                <div class="calendar-legend">
+                  <span class="legend-item"><i class="dot dot-todo"></i>예정</span>
+                  <span class="legend-item"><i class="dot dot-progress"></i>진행 중</span>
+                  <span class="legend-item"><i class="dot dot-done"></i>완료</span>
+                  <span class="legend-item"><i class="dot dot-high"></i>높음</span>
+                  <span class="legend-item"><i class="dot dot-substep"></i>세부 과정</span>
+                </div>
+                <label class="calendar-substep-toggle" for="toggle-calendar-steps">
+                  <input id="toggle-calendar-steps" type="checkbox" checked />
+                  <span>세부 과정 표시</span>
+                </label>
               </div>
             </div>
             <div id="calendar" class="calendar-mount"></div>
@@ -636,6 +643,15 @@
           </div>
         </div>
 
+        <div class="form-group">
+          <div class="substeps-form-head">
+            <label>세부 과정 / 단계별 일정 <span class="label-optional">(선택)</span></label>
+            <button id="btn-add-task-step" type="button" class="btn btn-ghost btn-sm">+ 단계 추가</button>
+          </div>
+          <div id="task-steps-editor" class="substeps-editor"></div>
+          <p class="field-hint">마감일 전까지 진행할 중간 단계와 날짜를 나눠 적을 수 있습니다. (예: 12/12 교수님 안내 → 12/14 서류 취합 → 12/15 제출)</p>
+        </div>
+
         <div class="form-row">
           <div class="form-group">
             <label for="task-status">진행 상태</label>
@@ -699,6 +715,16 @@
         <div class="detail-meta">
           <span class="meta-label">태그</span>
           <div id="task-detail-tags" class="tag-list"></div>
+        </div>
+
+        <div id="task-detail-steps-wrap" class="detail-box hidden">
+          <div class="substeps-detail-head">
+            <h4>세부 과정 <span id="task-detail-steps-progress" class="count-pill">0/0</span></h4>
+            <div class="substeps-progress-track" aria-hidden="true">
+              <div id="task-detail-steps-bar" class="substeps-progress-bar"></div>
+            </div>
+          </div>
+          <ul id="task-detail-steps" class="substeps-detail-list"></ul>
         </div>
 
         <div class="detail-box">
@@ -856,6 +882,6 @@
   </div>
 
   <!-- ES Module 진입점 -->
-  <script type="module" src="js/app.js?v=20261211-8"></script>
+  <script type="module" src="js/app.js?v=20261214-2"></script>
 </body>
 </html>

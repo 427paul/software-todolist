@@ -28,11 +28,13 @@ export function renderFormattedContent(rawText, emptyMessage = "등록된 내용
   const lines = String(rawText || "").split(/\r?\n/);
   const html = [];
   let listType = null; // "ul" | "ol" | null
+  let olNextNumber = null;
 
   const closeList = () => {
     if (listType) {
       html.push(`</${listType}>`);
       listType = null;
+      olNextNumber = null;
     }
   };
 
@@ -61,14 +63,25 @@ export function renderFormattedContent(rawText, emptyMessage = "등록된 내용
       continue;
     }
 
-    const olMatch = line.match(/^\d+\.(?!\d)\s*(.+)$/);
+    const olMatch = line.match(/^(\d+)\.(?!\d)\s*(.+)$/);
     if (olMatch) {
+      const itemNumber = Number.parseInt(olMatch[1], 10);
+      const isValidNumber = Number.isInteger(itemNumber) && itemNumber <= 2147483647;
       if (listType !== "ol") {
         closeList();
         listType = "ol";
-        html.push("<ol>");
+        if (isValidNumber) {
+          olNextNumber = itemNumber;
+          html.push(itemNumber === 1 ? "<ol>" : `<ol start="${itemNumber}">`);
+        } else {
+          olNextNumber = 1;
+          html.push("<ol>");
+        }
       }
-      html.push(`<li>${escapeHtml(olMatch[1].trim())}</li>`);
+      const valueAttr =
+        isValidNumber && itemNumber !== olNextNumber ? ` value="${itemNumber}"` : "";
+      html.push(`<li${valueAttr}>${escapeHtml(olMatch[2].trim())}</li>`);
+      olNextNumber = (isValidNumber ? itemNumber : olNextNumber) + 1;
       continue;
     }
 

@@ -758,6 +758,13 @@ textarea {
   font-weight: 700;
 }
 
+.calendar-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
 .calendar-legend {
   display: flex;
   align-items: center;
@@ -765,6 +772,35 @@ textarea {
   flex-wrap: wrap;
   font-size: 0.78rem;
   color: var(--text-secondary);
+}
+
+.calendar-substep-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.calendar-substep-toggle:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.calendar-substep-toggle input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
 }
 
 .legend-item {
@@ -791,6 +827,11 @@ textarea {
 }
 .dot-high {
   background: #dc2626;
+}
+.dot-substep {
+  background: #eff6ff;
+  border: 2px solid #2563eb;
+  box-sizing: border-box;
 }
 
 /* FullCalendar 커스터마이징 */
@@ -838,6 +879,19 @@ textarea {
 .fc .fc-event-done {
   opacity: 0.72;
   text-decoration: line-through;
+}
+
+.fc .fc-event-substep {
+  border-style: dashed !important;
+  border-left-width: 3px !important;
+  border-left-style: solid !important;
+  font-weight: 500;
+  font-size: 0.74rem;
+}
+
+.fc .fc-event-substep .fc-event-title,
+.fc .fc-event-substep .fc-event-main {
+  color: var(--text) !important;
 }
 
 /* ==================== 업무 리스트 카드 ==================== */
@@ -930,6 +984,49 @@ textarea {
   flex-wrap: wrap;
   margin-top: 10px;
   padding-left: 28px;
+}
+
+.task-steps-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding-left: 28px;
+}
+
+.task-steps-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: var(--primary);
+  border: 1px solid #bfdbfe;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.task-steps-pill.all-done {
+  background: #f0fdf4;
+  color: var(--success);
+  border-color: #bbf7d0;
+}
+
+.task-next-step {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.task-next-step.overdue {
+  color: var(--danger);
+  font-weight: 600;
 }
 
 .task-date {
@@ -1318,6 +1415,206 @@ textarea {
   word-break: break-word;
   font-size: 0.92rem;
   color: var(--text);
+}
+
+/* 세부 과정 / 단계별 일정 (폼 및 상세 모달) */
+.label-optional {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.substeps-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.substeps-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.substeps-editor:empty {
+  display: none;
+}
+
+.substep-row {
+  display: grid;
+  grid-template-columns: 24px 18px minmax(0, 1fr) 142px 30px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+
+.substep-order {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #e2e8f0;
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.substep-done-check {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--success);
+  cursor: pointer;
+}
+
+.substep-title-input,
+.substep-date-input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 9px !important;
+  font-size: 0.85rem !important;
+  background: var(--surface);
+}
+
+.substep-remove-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.substep-remove-btn:hover {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: var(--danger);
+}
+
+.substeps-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.substeps-detail-head h4 {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.substeps-progress-track {
+  flex: 1;
+  max-width: 180px;
+  height: 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.substeps-progress-bar {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.2s ease, background-color 0.2s ease;
+}
+
+.substeps-progress-bar.complete {
+  background: var(--success);
+}
+
+.substeps-detail-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.substep-detail-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.substep-detail-item:hover {
+  border-color: var(--border-strong);
+}
+
+.substep-detail-item.is-done {
+  background: #f8fafc;
+}
+
+.substep-detail-label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.substep-detail-checkbox {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--success);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.substep-detail-text {
+  font-size: 0.89rem;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.substep-detail-item.is-done .substep-detail-text {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.substep-detail-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.substep-detail-date {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.substep-detail-date.overdue {
+  color: var(--danger);
+  font-weight: 700;
 }
 
 /* 렌더링된 구조화 메모 / 업무 가이드 본문 */
@@ -2096,6 +2393,23 @@ textarea {
 
   .form-row {
     grid-template-columns: 1fr;
+  }
+
+  .substep-row {
+    grid-template-columns: 22px 18px minmax(0, 1fr) 28px;
+  }
+
+  .substep-date-input {
+    grid-column: 3 / 5;
+  }
+
+  .substep-detail-item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .substep-detail-meta {
+    padding-left: 26px;
   }
 
   .modal-footer-between {
