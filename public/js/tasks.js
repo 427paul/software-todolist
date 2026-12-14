@@ -17,7 +17,7 @@ import {
   parseTags,
   renderFormattedContent,
   stripFormattingForPreview,
-} from "./format.js?v=20261214-2";
+} from "./format.js?v=20261214-3";
 
 const STORAGE_SHOW_CALENDAR_STEPS = "dept_manager_show_calendar_steps";
 

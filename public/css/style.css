@@ -2249,6 +2249,20 @@ textarea {
   background: var(--surface-muted);
 }
 
+.rag-answer-content.is-streaming > :last-child::after {
+  content: "▍";
+  display: inline-block;
+  margin-left: 3px;
+  color: var(--primary);
+  animation: ragCursorBlink 0.9s steps(2, start) infinite;
+}
+
+@keyframes ragCursorBlink {
+  to {
+    visibility: hidden;
+  }
+}
+
 .rag-answer-content code {
   background: var(--slate-soft);
   padding: 1px 5px;

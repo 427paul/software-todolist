@@ -362,7 +362,7 @@ function inferConceptsFromQuestion(questionText) {
 }
 
 /**
- * IDF 가중치 태그 매칭 + 질문 도메인 개념 추론 + 배타적 예산 필터링을 결합한 하이브리드 RAG 검색
+ * IDF 가중치 태그 매칭 + 누락 태그 자동 보강 + 질문 도메인 개념 추론 + 배타적 예산 필터링을 결합한 하이브리드 RAG 검색
  */
 export function retrieveGuides(
   guides,
@@ -370,12 +370,46 @@ export function retrieveGuides(
   questionText = "",
   maxGuides = DEFAULT_MAX_GUIDES
 ) {
-  if (!guides.length) return { matches: [], totalMatched: 0, mode: "empty" };
+  if (!guides.length) {
+    return { matches: [], totalMatched: 0, mode: "empty", autoAddedTags: [] };
+  }
 
   const selectedLower = new Set(selectedTags.map((t) => t.toLowerCase()));
   const questionLower = String(questionText || "").toLowerCase();
   const keywords = extractKeywords(questionText);
   const { inferredTags, inferredKeywords } = inferConceptsFromQuestion(questionText);
+
+  // 전체 가이드의 고유 태그 목록에서 질문 기반 누락 태그 자동 보강
+  const allGuideTags = [];
+  const seenAllTags = new Set();
+  for (const guide of guides) {
+    for (const tag of guide.tags || []) {
+      const key = tag.toLowerCase();
+      if (!seenAllTags.has(key)) {
+        seenAllTags.add(key);
+        allGuideTags.push(tag);
+      }
+    }
+  }
+  const autoAddedTags = suggestTagsFromQuestion(questionText, allGuideTags).filter(
+    (tag) => !selectedLower.has(tag.toLowerCase())
+  );
+  const autoAddedGenericLower = new Set([
+    "20만원이하",
+    "300만원미만",
+    "300만원이상",
+    "500만원이상",
+    "기안문",
+    "결재선",
+    "지출결의서",
+    "첨부파일",
+    "적요",
+  ]);
+  const baseInferredTags = new Set(inferredTags);
+  for (const tag of autoAddedTags) {
+    inferredTags.add(tag.toLowerCase());
+  }
+
   const hasSelectedTags = selectedLower.size > 0;
 
   // 태그별 역문서빈도(IDF) 계산: 희소·구체적 태그(예: SAICA 인센티브, 기자재)에 높은 가중치 부여
@@ -441,13 +475,15 @@ export function retrieveGuides(
     }
 
     // 질문에서 추론된 도메인 태그 점수 (예: PC -> 기자재, 구매과)
+    // 금액 구간·범용 문서 태그만 자동 보강된 경우에는 보조 가중치로 반영해 핵심 품목·부서 가이드를 밀어내지 않음
     let inferredTagScore = 0;
     let actionTagHitCount = 0;
     for (const tag of matchedInferredTags) {
       const lower = tag.toLowerCase();
       const idf = getTagIdf(lower);
-      inferredTagScore += 9 * idf;
-      if (inferredActionTags.has(lower)) actionTagHitCount += 1;
+      const isGenericAutoOnly = !baseInferredTags.has(lower) && autoAddedGenericLower.has(lower);
+      inferredTagScore += (isGenericAutoOnly ? 3 : 9) * idf;
+      if (inferredActionTags.has(lower) && !isGenericAutoOnly) actionTagHitCount += 1;
     }
     // 이미 선택한 태그 중에서도 품목/행위 태그가 일치하면 카운트
     for (const tag of matchedTags) {
@@ -531,17 +567,20 @@ export function retrieveGuides(
     matches: selected,
     totalMatched: scored.length,
     mode: hasSelectedTags ? "tags" : "keywords",
+    autoAddedTags,
   };
 }
 
 /**
  * 조건부 스마트 라우팅 판단:
- * - 태그가 선택되어 있고 28% 컷오프 후 5건 이하로 깔끔히 좁혀진 단순 질문 -> 1단계 생략(빠른 1회 호출)
- * - 태그가 없거나 6건 이상 촘촘히 몰린 복합 질문 -> 1단계 경량 AI 라우터로 핵심 압축 선별
+ * - 태그가 2개 이상 선택되어 있고 누락 태그가 없으며 5건 이하로 좁혀진 단순 질문 -> 1단계 생략(빠른 1회 호출)
+ * - 태그가 0~1개이거나 누락 태그가 감지되었거나 6건 이상 몰린 복합 질문 -> 1단계 경량 AI 라우터로 누락 태그·핵심 문서 선별
  */
 export function shouldUseSmartRouter(localRetrieval, selectedTags = []) {
   const matches = localRetrieval?.matches || [];
   if (!selectedTags.length || !matches.length) return true;
+  const autoAdded = localRetrieval?.autoAddedTags || [];
+  if (selectedTags.length <= 1 || autoAdded.length > 0) return true;
   const top = matches[0];
   if (matches.length <= ADAPTIVE_FAST_PATH_MAX_DOCS && top.selectedMatchedCount >= 1) {
     return false;
@@ -574,18 +613,21 @@ function buildRetrievedGuidesContext(matches) {
     .join("\n\n");
 }
 
-function buildUserQuestionBlock(questionText, selectedTags) {
+function buildUserQuestionBlock(questionText, selectedTags, autoAddedTags = []) {
   const parts = [];
   if (selectedTags.length) {
     parts.push(`[선택한 업무 태그] ${selectedTags.map((t) => `#${t}`).join(", ")}`);
+  }
+  if (autoAddedTags.length) {
+    parts.push(`[자동 보강 태그] ${autoAddedTags.map((t) => `#${t}`).join(", ")}`);
   }
   parts.push(questionText.trim());
   return parts.join("\n\n");
 }
 
-function buildFinalPrompt(matches, questionText, selectedTags) {
+function buildFinalPrompt(matches, questionText, selectedTags, autoAddedTags = []) {
   const retrievedGuidesText = buildRetrievedGuidesContext(matches);
-  const userQuestionText = buildUserQuestionBlock(questionText, selectedTags);
+  const userQuestionText = buildUserQuestionBlock(questionText, selectedTags, autoAddedTags);
   return RAG_PROMPT_TEMPLATE.replace("{{retrieved_guides}}", retrievedGuidesText).replace(
     "{{user_question}}",
     userQuestionText
@@ -629,40 +671,66 @@ function parseRouterJson(rawText) {
     selectedIds: Array.isArray(parsed.selected_ids)
       ? parsed.selected_ids.map((id) => String(id).trim()).filter(Boolean)
       : [],
+    addedTags: Array.isArray(parsed.added_tags)
+      ? parsed.added_tags
+          .map((tag) => String(tag).trim().replace(/^#/, ""))
+          .filter(Boolean)
+      : [],
     reason: typeof parsed.reason === "string" ? parsed.reason.trim() : "",
   };
 }
 
 /**
- * 1단계: Gemini가 전체 가이드 목차를 직접 검토해 누락 없이 필요한 가이드 ID를 선별합니다.
+ * 1단계: Gemini가 전체 가이드 목차와 태그 목록을 검토해 누락 태그와 핵심 가이드 ID를 함께 선별합니다.
  */
 async function selectGuidesWithAI({
   apiKey,
   model,
   guides,
   selectedTags,
+  autoAddedTags = [],
   questionText,
   maxGuides,
   signal,
 }) {
   const catalog = buildGuideCatalogIndex(guides);
+  const allTags = [];
+  const seenTagLower = new Set();
+  for (const g of guides) {
+    for (const t of g.tags || []) {
+      const key = t.toLowerCase();
+      if (!seenTagLower.has(key)) {
+        seenTagLower.add(key);
+        allTags.push(t);
+      }
+    }
+  }
   const tagLine = selectedTags.length
     ? selectedTags.map((t) => `#${t}`).join(", ")
     : "(선택 태그 없음)";
+  const autoTagLine = autoAddedTags.length
+    ? autoAddedTags.map((t) => `#${t}`).join(", ")
+    : "(없음)";
 
-  const routerPrompt = `당신은 대학 학과 행정업무 RAG 시스템의 문서 선별 라우터입니다.
-아래 [전체 가이드 목차]를 보고 [사용자 질문]과 [선택 태그]에 빠짐없이 정확하게 답하기 위해 반드시 읽어야 할 가이드 ID를 선별하세요.
+  const routerPrompt = `당신은 대학 학과 행정업무 RAG 시스템의 태그 보강 및 문서 선별 라우터입니다.
+아래 [전체 사용 가능 태그]와 [전체 가이드 목차]를 보고 [사용자 질문]에 빠짐없이 정확하게 답하기 위해 추가로 필요한 태그와 반드시 읽어야 할 가이드 ID를 선별하세요.
 
 [선별 규칙]
-1. 복합 상황(예산 + 구매 품목 + 기안 양식 + 결재선 + 지출결의 + 학과 실명 가이드)인 경우 관련된 모든 축의 가이드를 빠짐없이 선택하세요.
-2. 예를 들어 특정 예산(SAICA 인센티브, 비교과 등)으로 PC·기자재를 구매하는 질문이라면, 해당 예산 결재선 가이드 + 학과 기존 실명 가이드 + 기자재/비품 구매 가이드 + 구매과/거래처 가이드 + 예산전용/실행부서 가이드를 모두 함께 선택하세요.
+1. 사용자가 [선택 태그]에서 빠뜨린 핵심 태그가 [전체 사용 가능 태그]에 있다면 added_tags에 최대 4개까지 추가하세요(이미 선택된 태그는 제외).
+2. 복합 상황(예산 + 구매 품목 + 기안 양식 + 결재선 + 지출결의 + 학과 실명 가이드)인 경우 관련된 모든 축의 가이드를 빠짐없이 선택하세요.
 3. 질문과 무관한 다른 예산 전용 가이드(예: SAICA 질문에 비교과·대학원·소모품 가이드)는 제외하세요.
 4. 중요도가 높은 순서대로 최대 ${maxGuides}개의 ID만 선택하세요.
 5. 반드시 아래 JSON 형식으로만 간결하게 응답하세요 (reason은 25자 이내 한국어 한 줄).
-{"selected_ids": ["가이드ID1", "가이드ID2"], "reason": "선별 핵심 25자 이내 요약"}
+{"selected_ids": ["가이드ID1", "가이드ID2"], "added_tags": ["보강태그1"], "reason": "선별 핵심 25자 이내 요약"}
 
 [선택 태그]
 ${tagLine}
+
+[로컬 자동 보강 후보 태그]
+${autoTagLine}
+
+[전체 사용 가능 태그]
+${allTags.map((t) => `#${t}`).join(", ")}
 
 [사용자 질문]
 ${questionText.trim()}
@@ -677,7 +745,7 @@ ${catalog}`;
     signal,
     temperature: 0.0,
     responseMimeType: "application/json",
-    maxOutputTokens: 320,
+    maxOutputTokens: 380,
   });
 
   return parseRouterJson(rawText);
@@ -862,6 +930,30 @@ async function fetchAvailableModels(apiKey) {
   return list;
 }
 
+export function extractGeminiCandidateText(candidate, joiner = "") {
+  const parts = candidate?.content?.parts || [];
+  return parts
+    .filter((part) => !part?.thought && typeof part?.text === "string")
+    .map((part) => part.text)
+    .join(joiner);
+}
+
+export function parseGeminiSseLine(rawLine) {
+  const line = String(rawLine || "").replace(/\r$/, "");
+  if (!line.startsWith("data:")) return null;
+  const payload = line.slice(5).trim();
+  if (!payload || payload === "[DONE]") return null;
+  try {
+    const parsed = JSON.parse(payload);
+    const candidate = parsed?.candidates?.[0];
+    const delta = extractGeminiCandidateText(candidate, "");
+    const finishReason = candidate?.finishReason || parsed?.promptFeedback?.blockReason || "";
+    return { delta, finishReason };
+  } catch {
+    return null;
+  }
+}
+
 async function callGeminiAPI({
   apiKey,
   model,
@@ -908,11 +1000,7 @@ async function callGeminiAPI({
   }
 
   const candidate = data?.candidates?.[0];
-  const parts = candidate?.content?.parts || [];
-  const text = parts
-    .map((part) => part.text || "")
-    .join("\n")
-    .trim();
+  const text = extractGeminiCandidateText(candidate, "\n").trim();
 
   if (!text) {
     const finishReason = candidate?.finishReason || data?.promptFeedback?.blockReason;
@@ -924,6 +1012,113 @@ async function callGeminiAPI({
   }
 
   return text;
+}
+
+async function callGeminiStreamAPI({
+  apiKey,
+  model,
+  prompt,
+  signal,
+  temperature = 0.15,
+  maxOutputTokens = null,
+  onChunk,
+}) {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:streamGenerateContent?alt=sse`;
+
+  const generationConfig = { temperature };
+  if (typeof maxOutputTokens === "number" && maxOutputTokens > 0) {
+    generationConfig.maxOutputTokens = maxOutputTokens;
+  }
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey,
+    },
+    body: JSON.stringify({
+      contents: [
+        {
+          role: "user",
+          parts: [{ text: prompt }],
+        },
+      ],
+      generationConfig,
+    }),
+    signal,
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    const errMsg = data?.error?.message || "";
+    throw new Error(mapGeminiError(response.status, errMsg));
+  }
+
+  if (!response.body || typeof response.body.getReader !== "function") {
+    const fallbackText = await callGeminiAPI({
+      apiKey,
+      model,
+      prompt,
+      signal,
+      temperature,
+      maxOutputTokens,
+    });
+    if (typeof onChunk === "function") onChunk(fallbackText, fallbackText);
+    return fallbackText;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let accumulatedText = "";
+  let lastFinishReason = "";
+
+  const processLine = (rawLine) => {
+    const event = parseGeminiSseLine(rawLine);
+    if (!event) return;
+    if (event.finishReason) {
+      lastFinishReason = event.finishReason;
+    }
+    if (event.delta) {
+      accumulatedText += event.delta;
+      if (typeof onChunk === "function") {
+        onChunk(accumulatedText, event.delta);
+      }
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        processLine(line);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer) {
+      for (const line of buffer.split("\n")) {
+        processLine(line);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const finalText = accumulatedText.trim();
+  if (!finalText) {
+    throw new Error(
+      lastFinishReason
+        ? `모델이 응답을 생성하지 못했습니다 (사유: ${lastFinishReason}).`
+        : "모델로부터 빈 응답을 받았습니다."
+    );
+  }
+  return finalText;
 }
 
 export function createRagController({
@@ -1285,6 +1480,7 @@ export function createRagController({
         })),
         totalMatched: guides.length,
         mode: "all",
+        autoAddedTags: [],
       };
     }
     return retrieveGuides(guides, [...selectedTags], questionText, maxGuides);
@@ -1292,7 +1488,10 @@ export function createRagController({
 
   function renderMatchedGuides() {
     if (!els.matchedList) return;
-    const { matches, totalMatched, mode } = getCurrentRetrieval();
+    const { matches, totalMatched, mode, autoAddedTags = [] } = getCurrentRetrieval();
+    const autoTagsNote = autoAddedTags.length
+      ? ` (질문 기반 자동 보강 태그: ${autoAddedTags.map((t) => `#${t}`).join(", ")})`
+      : "";
 
     els.matchedCount.textContent =
       totalMatched > matches.length
@@ -1304,13 +1503,13 @@ export function createRagController({
         "전체 가이드 직접 참조 모드입니다. 등록된 모든 가이드를 AI에 전달해 누락 없이 답변합니다.";
     } else if (searchMode === "smart") {
       els.matchedHint.textContent =
-        "아래는 태그·키워드 1차 후보입니다. 질문 실행 시 AI가 전체 가이드 목차를 한 번 더 검토해 누락 문서를 자동 보강합니다.";
+        `아래는 태그·키워드 1차 후보입니다.${autoTagsNote} 질문 실행 시 빠진 태그와 누락 문서를 자동으로 보강해 검색합니다.`;
     } else if (mode === "tags") {
       els.matchedHint.textContent =
-        "선택한 태그와 질문 키워드 점수가 높은 상위 가이드를 AI 참고 자료로 전달합니다.";
+        `선택한 태그와 질문 키워드 점수가 높은 상위 가이드를 AI 참고 자료로 전달합니다.${autoTagsNote}`;
     } else if (mode === "keywords") {
       els.matchedHint.textContent =
-        "태그 미선택 상태입니다. 질문 내용과 일치하는 가이드를 자동 검색했습니다. 태그를 선택하면 정확도가 높아집니다.";
+        `태그 미선택 상태입니다. 질문 내용과 일치하는 가이드를 자동 검색했습니다.${autoTagsNote}`;
     } else {
       els.matchedHint.textContent = "등록된 업무 가이드가 없습니다.";
     }
@@ -1440,6 +1639,9 @@ export function createRagController({
     }
 
     const selectedTagsArr = [...selectedTags];
+    const selectedTagsLower = new Set(selectedTagsArr.map((t) => t.toLowerCase()));
+    const prevAnswerMarkdown = lastAnswerMarkdown;
+    let autoAddedTags = [...(localRetrieval.autoAddedTags || [])];
 
     isGenerating = true;
     activeAbortController = new AbortController();
@@ -1448,6 +1650,7 @@ export function createRagController({
     els.answerEmpty.classList.add("hidden");
     els.answerBodyWrap.classList.add("hidden");
     els.answerLoading.classList.remove("hidden");
+    els.answerContent.classList.remove("is-streaming");
 
     const startedAt = Date.now();
     let finalMatches = localRetrieval.matches;
@@ -1456,6 +1659,23 @@ export function createRagController({
     let usedRouterModel = "";
     let stage1LatencyMs = 0;
     let stage2LatencyMs = 0;
+    let firstTokenLatencyMs = 0;
+    let pendingStreamRaf = null;
+    let latestStreamedText = "";
+    let hasReceivedFirstChunk = false;
+
+    const flushStreamRender = () => {
+      pendingStreamRaf = null;
+      if (!latestStreamedText) return;
+      els.answerContent.innerHTML = renderRagMarkdown(latestStreamedText);
+    };
+
+    const cancelStreamRender = () => {
+      if (pendingStreamRaf !== null) {
+        cancelAnimationFrame(pendingStreamRaf);
+        pendingStreamRaf = null;
+      }
+    };
 
     const recordRunLog = (status, answerText = "", errorMessage = "") => {
       if (typeof saveRagLog !== "function") return;
@@ -1464,6 +1684,10 @@ export function createRagController({
       const totalLatencyMs = Date.now() - startedAt;
       const effectiveMode =
         searchMode === "smart" && usedSmartFastPath ? "smart_fast_path" : searchMode;
+      const autoTagSummary = autoAddedTags.length
+        ? `보강 태그: ${autoAddedTags.map((t) => `#${t}`).join(", ")}`
+        : "";
+      const combinedReason = [routerReason, autoTagSummary].filter(Boolean).join(" | ");
       saveRagLog({
         user_uid: user.uid,
         user_email: user.email || "",
@@ -1475,7 +1699,7 @@ export function createRagController({
         retrieved_guide_ids: finalMatches.map((m) => m.guide.id),
         retrieved_guide_titles: finalMatches.map((m) => m.guide.title || ""),
         retrieved_count: finalMatches.length,
-        router_reason: routerReason,
+        router_reason: combinedReason,
         answer: answerText,
         answer_length: String(answerText || "").length,
         stage1_latency_ms: stage1LatencyMs,
@@ -1521,7 +1745,10 @@ export function createRagController({
           usedRouterModel = routerModel;
           const routerTargetMax = Math.min(maxGuides, SMART_ROUTER_COMPACT_MAX);
           if (els.answerLoadingText) {
-            els.answerLoadingText.textContent = `1/2단계: AI(${routerModel})가 전체 가이드 ${allGuides.length}건 목차에서 핵심 문서를 압축 선별하고 있습니다...`;
+            const preTagText = autoAddedTags.length
+              ? ` (자동 보강: ${autoAddedTags.map((t) => `#${t}`).join(", ")})`
+              : "";
+            els.answerLoadingText.textContent = `1/2단계: AI(${routerModel})가 빠진 태그와 핵심 가이드를 선별하고 있습니다...${preTagText}`;
           }
           const stage1StartedAt = Date.now();
           try {
@@ -1530,6 +1757,7 @@ export function createRagController({
               model: routerModel,
               guides: allGuides,
               selectedTags: selectedTagsArr,
+              autoAddedTags,
               questionText,
               maxGuides: routerTargetMax,
               signal: activeAbortController.signal,
@@ -1537,9 +1765,35 @@ export function createRagController({
             stage1LatencyMs = Date.now() - stage1StartedAt;
             routerReason = routed.reason;
 
+            // AI 라우터가 찾은 추가 태그를 기존 카탈로그 태그 기준으로 검증·병합
+            const canonicalTagByLower = new Map(
+              getAllGuideTags().map((t) => [t.toLowerCase(), t])
+            );
+            const autoAddedLower = new Set(autoAddedTags.map((t) => t.toLowerCase()));
+            let hasAiNewTag = false;
+            for (const rawTag of routed.addedTags || []) {
+              const lower = rawTag.toLowerCase();
+              const canonical = canonicalTagByLower.get(lower);
+              if (canonical && !selectedTagsLower.has(lower) && !autoAddedLower.has(lower)) {
+                autoAddedLower.add(lower);
+                autoAddedTags.push(canonical);
+                hasAiNewTag = true;
+              }
+            }
+
+            // AI가 새 태그를 추가로 발견했다면 보강된 태그로 로컬 후보도 최신화
+            const expandedLocal = hasAiNewTag
+              ? retrieveGuides(
+                  allGuides,
+                  [...selectedTagsArr, ...autoAddedTags],
+                  questionText,
+                  maxGuides
+                )
+              : localRetrieval;
+
             const guideById = new Map(allGuides.map((g) => [g.id, g]));
             const localTagMap = new Map(
-              localRetrieval.matches.map((m) => [m.guide.id, m.matchedTags])
+              expandedLocal.matches.map((m) => [m.guide.id, m.matchedTags])
             );
             const merged = [];
             const seen = new Set();
@@ -1556,9 +1810,9 @@ export function createRagController({
               });
             }
 
-            // AI 선별이 적을 때만 로컬 최상위(1위 대비 55% 이상) 후보로 최대 routerTargetMax까지 최소 보강
-            const localTopScore = localRetrieval.matches[0]?.score || 0;
-            for (const item of localRetrieval.matches) {
+            // AI 선별이 적을 때만 보강된 로컬 최상위(1위 대비 55% 이상) 후보로 최대 routerTargetMax까지 최소 보강
+            const localTopScore = expandedLocal.matches[0]?.score || 0;
+            for (const item of expandedLocal.matches) {
               if (merged.length >= routerTargetMax) break;
               if (seen.has(item.guide.id)) continue;
               if (merged.length >= MIN_GUARANTEED_GUIDES && item.score < localTopScore * 0.55) {
@@ -1585,28 +1839,17 @@ export function createRagController({
           }
 
           if (els.answerLoadingText) {
-            els.answerLoadingText.textContent = `2/2단계: 선별된 핵심 가이드 ${finalMatches.length}건 원문을 바탕으로 답변을 작성하고 있습니다...`;
+            els.answerLoadingText.textContent = `2/2단계: 선별된 핵심 가이드 ${finalMatches.length}건을 바탕으로 답변을 실시간 생성합니다...`;
           }
         }
       } else {
         if (els.answerLoadingText) {
-          els.answerLoadingText.textContent = `참고 가이드 ${finalMatches.length}건을 분석해 답변을 작성하고 있습니다...`;
+          const autoTagText = autoAddedTags.length
+            ? ` (자동 보강: ${autoAddedTags.map((t) => `#${t}`).join(", ")})`
+            : "";
+          els.answerLoadingText.textContent = `참고 가이드 ${finalMatches.length}건을 분석해 답변을 실시간 생성합니다...${autoTagText}`;
         }
       }
-
-      const prompt = buildFinalPrompt(finalMatches, questionText, selectedTagsArr);
-      const stage2StartedAt = Date.now();
-      const answerText = await callGeminiAPI({
-        apiKey: apiKey.trim(),
-        model: selectedModel,
-        prompt,
-        signal: activeAbortController.signal,
-        temperature: 0.15,
-      });
-      stage2LatencyMs = Date.now() - stage2StartedAt;
-
-      const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
-      lastAnswerMarkdown = answerText;
 
       const modeLabel =
         searchMode === "all"
@@ -1616,33 +1859,87 @@ export function createRagController({
             ? "AI 스마트 선별·빠른 경로"
             : "AI 스마트 선별"
           : "태그 빠른 검색";
-      els.answerMeta.textContent = `모델: ${selectedModel} · ${modeLabel} (${finalMatches.length}건) · ${elapsedSec}초 소요${
+      const autoTagsMeta = autoAddedTags.length
+        ? ` · 자동 보강: ${autoAddedTags.map((t) => `#${t}`).join(", ")}`
+        : "";
+
+      // 참고 가이드 원문은 1단계 선별 직후 미리 준비해두어 첫 글자가 뜰 때 함께 노출
+      renderAnswerSources(finalMatches);
+      if (els.feedbackBar) {
+        els.feedbackBar.classList.add("hidden");
+      }
+
+      const prompt = buildFinalPrompt(finalMatches, questionText, selectedTagsArr, autoAddedTags);
+      const stage2StartedAt = Date.now();
+      const answerText = await callGeminiStreamAPI({
+        apiKey: apiKey.trim(),
+        model: selectedModel,
+        prompt,
+        signal: activeAbortController.signal,
+        temperature: 0.15,
+        onChunk(accumulated) {
+          latestStreamedText = accumulated;
+          if (!hasReceivedFirstChunk) {
+            hasReceivedFirstChunk = true;
+            firstTokenLatencyMs = Date.now() - startedAt;
+            els.answerLoading.classList.add("hidden");
+            els.answerBodyWrap.classList.remove("hidden");
+            els.answerContent.classList.add("is-streaming");
+            els.answerMeta.textContent = `모델: ${selectedModel} · ${modeLabel} (${finalMatches.length}건) · 실시간 답변 작성 중...${autoTagsMeta}`;
+          }
+          if (pendingStreamRaf === null) {
+            pendingStreamRaf = requestAnimationFrame(flushStreamRender);
+          }
+        },
+      });
+      stage2LatencyMs = Date.now() - stage2StartedAt;
+      cancelStreamRender();
+
+      const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+      const ttftText = firstTokenLatencyMs
+        ? `첫 응답 ${(firstTokenLatencyMs / 1000).toFixed(1)}초 / 전체 ${elapsedSec}초`
+        : `${elapsedSec}초 소요`;
+      lastAnswerMarkdown = answerText;
+
+      els.answerMeta.textContent = `모델: ${selectedModel} · ${modeLabel} (${finalMatches.length}건) · ${ttftText}${autoTagsMeta}${
         routerReason ? ` · ${routerReason}` : ""
       }`;
+      els.answerContent.classList.remove("is-streaming");
       els.answerContent.innerHTML = renderRagMarkdown(answerText);
-      renderAnswerSources(finalMatches);
+      if (els.feedbackBar) {
+        els.feedbackBar.classList.remove("hidden");
+      }
 
       els.answerLoading.classList.add("hidden");
       els.answerBodyWrap.classList.remove("hidden");
       recordRunLog("success", answerText, "");
       showToast("참고 가이드를 바탕으로 AI 업무 답변이 생성되었습니다.", "success");
     } catch (error) {
+      cancelStreamRender();
       els.answerLoading.classList.add("hidden");
+      els.answerContent.classList.remove("is-streaming");
+      if (els.feedbackBar) {
+        els.feedbackBar.classList.remove("hidden");
+      }
       if (error.name === "AbortError") {
         recordRunLog("aborted", "", "사용자 취소");
         showToast("AI 답변 생성을 취소했습니다.");
-        if (lastAnswerMarkdown) {
+        if (prevAnswerMarkdown) {
+          els.answerContent.innerHTML = renderRagMarkdown(prevAnswerMarkdown);
           els.answerBodyWrap.classList.remove("hidden");
         } else {
+          els.answerBodyWrap.classList.add("hidden");
           els.answerEmpty.classList.remove("hidden");
         }
       } else {
         console.error("[RAG Gemini Error]", error);
         recordRunLog("error", "", error.message || "알 수 없는 오류");
         showToast(error.message || "AI 답변 생성 중 오류가 발생했습니다.", "error");
-        if (lastAnswerMarkdown) {
+        if (prevAnswerMarkdown) {
+          els.answerContent.innerHTML = renderRagMarkdown(prevAnswerMarkdown);
           els.answerBodyWrap.classList.remove("hidden");
         } else {
+          els.answerBodyWrap.classList.add("hidden");
           els.answerEmpty.classList.remove("hidden");
         }
       }
