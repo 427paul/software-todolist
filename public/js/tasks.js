@@ -17,7 +17,9 @@ import {
   parseTags,
   renderFormattedContent,
   stripFormattingForPreview,
-} from "./format.js";
+} from "./format.js?v=20261214-2";
+
+const STORAGE_SHOW_CALENDAR_STEPS = "dept_manager_show_calendar_steps";
 
 const STATUS_LABELS = {
   todo: "예정",
@@ -75,6 +77,77 @@ function getEventColor(task) {
   return "#64748b";
 }
 
+function getSubstepEventColors(task, step) {
+  if (step.done || task.status === "done") {
+    return { backgroundColor: "#f0fdf4", borderColor: "#16a34a" };
+  }
+  if (task.priority === "high") {
+    return { backgroundColor: "#fef2f2", borderColor: "#dc2626" };
+  }
+  if (task.status === "in_progress") {
+    return { backgroundColor: "#eff6ff", borderColor: "#2563eb" };
+  }
+  return { backgroundColor: "#f8fafc", borderColor: "#64748b" };
+}
+
+function createStepId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `step_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function normalizeTaskSteps(rawSteps) {
+  if (!Array.isArray(rawSteps)) return [];
+  const normalized = [];
+  for (let i = 0; i < rawSteps.length; i += 1) {
+    const item = rawSteps[i];
+    if (!item || typeof item !== "object") continue;
+    const title = String(item.title || "").trim();
+    if (!title) continue;
+    normalized.push({
+      id: String(item.id || `step_${i}`),
+      title,
+      dueDate: String(item.dueDate || "").trim(),
+      done: Boolean(item.done),
+    });
+  }
+  return normalized;
+}
+
+function formatShortDateMD(ymd) {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return ymd || "";
+  const [, m, d] = ymd.split("-");
+  return `${Number(m)}/${Number(d)}`;
+}
+
+function getNextPendingStep(steps) {
+  const pending = steps.filter((step) => !step.done);
+  if (!pending.length) return null;
+  const withDates = pending.filter((step) => Boolean(step.dueDate));
+  if (withDates.length) {
+    withDates.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    return withDates[0];
+  }
+  return pending[0];
+}
+
+function loadShowCalendarSteps() {
+  try {
+    return window.localStorage.getItem(STORAGE_SHOW_CALENDAR_STEPS) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+function saveShowCalendarSteps(enabled) {
+  try {
+    window.localStorage.setItem(STORAGE_SHOW_CALENDAR_STEPS, String(Boolean(enabled)));
+  } catch {
+    // 무시 (스토리지 제한 환경)
+  }
+}
+
 export function createTasksController({
   showToast,
   openModal,
@@ -91,6 +164,7 @@ export function createTasksController({
   let tasks = [];
   let activeTaskId = null;
   let calendar = null;
+  let showCalendarSteps = loadShowCalendarSteps();
 
   const filters = {
     search: "",
@@ -123,6 +197,7 @@ export function createTasksController({
 
     // Calendar & list
     calendarEl: document.getElementById("calendar"),
+    toggleCalendarSteps: document.getElementById("toggle-calendar-steps"),
     listCount: document.getElementById("task-list-count"),
     tabActive: document.getElementById("task-tab-active"),
     tabDone: document.getElementById("task-tab-done"),
@@ -142,6 +217,8 @@ export function createTasksController({
     inputTitle: document.getElementById("task-title"),
     inputStartDate: document.getElementById("task-start-date"),
     inputDueDate: document.getElementById("task-due-date"),
+    btnAddStep: document.getElementById("btn-add-task-step"),
+    stepsEditor: document.getElementById("task-steps-editor"),
     inputStatus: document.getElementById("task-status"),
     inputPriority: document.getElementById("task-priority"),
     inputTags: document.getElementById("task-tags"),
@@ -154,6 +231,10 @@ export function createTasksController({
     detailTitle: document.getElementById("task-detail-title"),
     detailDates: document.getElementById("task-detail-dates"),
     detailTags: document.getElementById("task-detail-tags"),
+    detailStepsWrap: document.getElementById("task-detail-steps-wrap"),
+    detailStepsProgress: document.getElementById("task-detail-steps-progress"),
+    detailStepsBar: document.getElementById("task-detail-steps-bar"),
+    detailSteps: document.getElementById("task-detail-steps"),
     detailDescription: document.getElementById("task-detail-description"),
     relatedGuidesCount: document.getElementById("task-related-guides-count"),
     relatedGuides: document.getElementById("task-related-guides"),
@@ -184,8 +265,14 @@ export function createTasksController({
         list: "목록",
       },
       eventClick(info) {
-        const taskId = info.event.id;
+        const taskId = info.event.extendedProps?.taskId || info.event.id;
         openDetailModal(taskId);
+      },
+      eventDidMount(info) {
+        if (info.event.extendedProps?.isSubstep) {
+          const { stepTitle, parentTitle } = info.event.extendedProps;
+          info.el.title = `[세부 과정] ${stepTitle} (${parentTitle})`;
+        }
       },
       dateClick(info) {
         openCreateModal(info.dateStr);
@@ -237,7 +324,8 @@ export function createTasksController({
         return false;
       }
       if (keyword) {
-        const haystack = [task.title, task.description, ...(task.tags || [])]
+        const stepTitles = normalizeTaskSteps(task.steps).map((s) => s.title);
+        const haystack = [task.title, task.description, ...(task.tags || []), ...stepTitles]
           .join(" ")
           .toLowerCase();
         if (!haystack.includes(keyword)) return false;
@@ -344,13 +432,14 @@ export function createTasksController({
     if (!calendar) return;
 
     calendar.removeAllEvents();
-    const events = filteredTasks
-      .filter((task) => Boolean(task.dueDate))
-      .map((task) => {
+    const events = [];
+
+    for (const task of filteredTasks) {
+      if (task.dueDate) {
         const hasRange =
           task.startDate && task.dueDate && task.startDate < task.dueDate;
         const color = getEventColor(task);
-        return {
+        events.push({
           id: task.id,
           title: task.title,
           start: hasRange ? task.startDate : task.dueDate,
@@ -359,8 +448,41 @@ export function createTasksController({
           backgroundColor: color,
           borderColor: color,
           classNames: task.status === "done" ? ["fc-event-done"] : [],
-        };
-      });
+          extendedProps: {
+            taskId: task.id,
+            isSubstep: false,
+          },
+        });
+      }
+
+      if (showCalendarSteps) {
+        const steps = normalizeTaskSteps(task.steps);
+        for (const step of steps) {
+          if (!step.dueDate) continue;
+          const colors = getSubstepEventColors(task, step);
+          const isStepDone = step.done || task.status === "done";
+          events.push({
+            id: `${task.id}__step__${step.id}`,
+            title: `↳ ${step.title} · ${task.title}`,
+            start: step.dueDate,
+            allDay: true,
+            backgroundColor: colors.backgroundColor,
+            borderColor: colors.borderColor,
+            textColor: "#0f172a",
+            classNames: isStepDone
+              ? ["fc-event-substep", "fc-event-done"]
+              : ["fc-event-substep"],
+            extendedProps: {
+              taskId: task.id,
+              isSubstep: true,
+              stepId: step.id,
+              stepTitle: step.title,
+              parentTitle: task.title,
+            },
+          });
+        }
+      }
+    }
 
     calendar.addEventSource(events);
   }
@@ -375,7 +497,8 @@ export function createTasksController({
         return false;
       }
       if (keyword) {
-        const haystack = [task.title, task.description, ...(task.tags || [])]
+        const stepTitles = normalizeTaskSteps(task.steps).map((s) => s.title);
+        const haystack = [task.title, task.description, ...(task.tags || []), ...stepTitles]
           .join(" ")
           .toLowerCase();
         if (!haystack.includes(keyword)) return false;
@@ -469,6 +592,11 @@ export function createTasksController({
       const dday = getDDayInfo(task.dueDate, task.status);
       const matchedGuides = findGuidesByTags(task.tags || []);
       const descPreview = stripFormattingForPreview(task.description);
+      const steps = normalizeTaskSteps(task.steps);
+      const doneStepsCount = steps.filter((s) => s.done).length;
+      const allStepsDone = steps.length > 0 && doneStepsCount === steps.length;
+      const nextStep = !isDone ? getNextPendingStep(steps) : null;
+      const nextStepDDay = nextStep?.dueDate ? getDDayInfo(nextStep.dueDate, task.status) : null;
 
       const dateLabel =
         task.startDate && task.startDate !== task.dueDate
@@ -503,6 +631,24 @@ export function createTasksController({
         ${
           descPreview
             ? `<p class="task-desc-preview">${escapeHtml(descPreview)}</p>`
+            : ""
+        }
+        ${
+          steps.length
+            ? `<div class="task-steps-summary">
+                <span class="task-steps-pill${allStepsDone ? " all-done" : ""}">
+                  세부 과정 ${doneStepsCount}/${steps.length}${allStepsDone ? " 완료" : ""}
+                </span>
+                ${
+                  nextStep
+                    ? `<span class="task-next-step${nextStepDDay?.overdue ? " overdue" : ""}">
+                        다음: ${
+                          nextStep.dueDate ? `${escapeHtml(formatShortDateMD(nextStep.dueDate))} ` : ""
+                        }${escapeHtml(nextStep.title)}
+                      </span>`
+                    : ""
+                }
+              </div>`
             : ""
         }
         <div class="task-card-meta">
@@ -584,6 +730,110 @@ export function createTasksController({
     }
   }
 
+  function updateStepEditorNumbers() {
+    if (!els.stepsEditor) return;
+    const rows = els.stepsEditor.querySelectorAll(".substep-row");
+    rows.forEach((row, index) => {
+      const badge = row.querySelector(".substep-order");
+      if (badge) badge.textContent = String(index + 1);
+    });
+  }
+
+  function appendStepEditorRow(step = {}, { focus = false } = {}) {
+    if (!els.stepsEditor) return;
+    const row = document.createElement("div");
+    row.className = "substep-row";
+    row.dataset.stepId = step.id || createStepId();
+    row.innerHTML = `
+      <span class="substep-order"></span>
+      <input
+        type="checkbox"
+        class="substep-done-check"
+        aria-label="세부 과정 완료 여부"
+        ${step.done ? "checked" : ""}
+      />
+      <input
+        type="text"
+        class="substep-title-input"
+        placeholder="예: 교수님들께 서류 제출 안내"
+        aria-label="세부 과정 내용"
+      />
+      <input
+        type="date"
+        class="substep-date-input"
+        aria-label="세부 과정 마감일"
+      />
+      <button type="button" class="substep-remove-btn" aria-label="단계 삭제" title="단계 삭제">&times;</button>
+    `;
+
+    const titleInput = row.querySelector(".substep-title-input");
+    const dateInput = row.querySelector(".substep-date-input");
+    const removeBtn = row.querySelector(".substep-remove-btn");
+
+    titleInput.value = step.title || "";
+    dateInput.value = step.dueDate || "";
+
+    titleInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        appendStepEditorRow({}, { focus: true });
+      }
+    });
+
+    removeBtn.addEventListener("click", () => {
+      row.remove();
+      updateStepEditorNumbers();
+    });
+
+    els.stepsEditor.appendChild(row);
+    updateStepEditorNumbers();
+
+    if (focus) {
+      titleInput.focus();
+    }
+  }
+
+  function setFormSteps(rawSteps) {
+    if (!els.stepsEditor) return;
+    els.stepsEditor.innerHTML = "";
+    const steps = normalizeTaskSteps(rawSteps);
+    for (const step of steps) {
+      appendStepEditorRow(step);
+    }
+  }
+
+  function collectFormSteps() {
+    if (!els.stepsEditor) return { steps: [] };
+    const rows = [...els.stepsEditor.querySelectorAll(".substep-row")];
+    const steps = [];
+
+    for (const row of rows) {
+      const titleInput = row.querySelector(".substep-title-input");
+      const dateInput = row.querySelector(".substep-date-input");
+      const doneInput = row.querySelector(".substep-done-check");
+      const title = titleInput?.value.trim() || "";
+      const dueDate = dateInput?.value || "";
+      const done = Boolean(doneInput?.checked);
+
+      if (!title && !dueDate) {
+        continue;
+      }
+      if (!title) {
+        titleInput?.focus();
+        return { error: "세부 과정의 내용을 입력하거나 빈 행을 삭제해주세요." };
+      }
+
+      steps.push({
+        id: row.dataset.stepId || createStepId(),
+        title,
+        dueDate,
+        done,
+      });
+    }
+
+    return { steps };
+  }
+
   function openCreateModal(presetDate = "") {
     els.form.reset();
     els.inputId.value = "";
@@ -592,6 +842,7 @@ export function createTasksController({
     els.inputStatus.value = "todo";
     els.inputPriority.value = "medium";
     els.inputDueDate.value = presetDate || formatDateYMD(new Date());
+    setFormSteps([]);
     renderTagSuggestions();
     openModal("task-form-modal");
     els.inputTitle.focus();
@@ -609,6 +860,7 @@ export function createTasksController({
     els.inputPriority.value = task.priority || "medium";
     els.inputTags.value = (task.tags || []).join(", ");
     els.inputDescription.value = task.description || "";
+    setFormSteps(task.steps);
     renderTagSuggestions();
     openModal("task-form-modal");
     els.inputTitle.focus();
@@ -643,6 +895,66 @@ export function createTasksController({
           .map((tag) => `<span class="tag-chip static">#${escapeHtml(tag)}</span>`)
           .join("")
       : `<span class="meta-subtle">태그 없음</span>`;
+
+    const steps = normalizeTaskSteps(task.steps);
+    if (els.detailStepsWrap && els.detailSteps) {
+      if (!steps.length) {
+        els.detailStepsWrap.classList.add("hidden");
+        els.detailSteps.innerHTML = "";
+      } else {
+        els.detailStepsWrap.classList.remove("hidden");
+        const doneCount = steps.filter((s) => s.done).length;
+        const progressPct = Math.round((doneCount / steps.length) * 100);
+        if (els.detailStepsProgress) {
+          els.detailStepsProgress.textContent = `${doneCount}/${steps.length} 완료`;
+        }
+        if (els.detailStepsBar) {
+          els.detailStepsBar.style.width = `${progressPct}%`;
+          els.detailStepsBar.classList.toggle("complete", doneCount === steps.length);
+        }
+
+        els.detailSteps.innerHTML = "";
+        for (const step of steps) {
+          const stepDDay =
+            step.dueDate && !step.done && task.status !== "done"
+              ? getDDayInfo(step.dueDate, "todo")
+              : null;
+          const li = document.createElement("li");
+          li.className = `substep-detail-item${step.done ? " is-done" : ""}`;
+          li.innerHTML = `
+            <label class="substep-detail-label">
+              <input
+                type="checkbox"
+                class="substep-detail-checkbox"
+                ${step.done ? "checked" : ""}
+              />
+              <span class="substep-detail-text">${escapeHtml(step.title)}</span>
+            </label>
+            ${
+              step.dueDate
+                ? `<div class="substep-detail-meta">
+                    <span class="substep-detail-date${stepDDay?.overdue ? " overdue" : ""}">
+                      ${escapeHtml(step.dueDate)}
+                    </span>
+                    ${
+                      stepDDay
+                        ? `<span class="badge badge-dday${stepDDay.overdue ? " overdue" : ""}">
+                            ${escapeHtml(stepDDay.label)}
+                          </span>`
+                        : ""
+                    }
+                  </div>`
+                : ""
+            }
+          `;
+          const checkbox = li.querySelector(".substep-detail-checkbox");
+          checkbox.addEventListener("change", () => {
+            toggleSubstepDone(task, step.id, checkbox.checked, checkbox);
+          });
+          els.detailSteps.appendChild(li);
+        }
+      }
+    }
 
     els.detailDescription.innerHTML = renderFormattedContent(
       task.description,
@@ -696,6 +1008,35 @@ export function createTasksController({
     openModal("task-detail-modal");
   }
 
+  async function toggleSubstepDone(task, stepId, nextDone, checkboxEl) {
+    const currentSteps = normalizeTaskSteps(task.steps);
+    const updatedSteps = currentSteps.map((step) =>
+      step.id === stepId ? { ...step, done: nextDone } : step
+    );
+    const shouldAutoProgress = nextDone && task.status === "todo";
+    const payload = {
+      steps: updatedSteps,
+      updatedAt: serverTimestamp(),
+    };
+    if (shouldAutoProgress) {
+      payload.status = "in_progress";
+    }
+
+    if (checkboxEl) checkboxEl.disabled = true;
+    try {
+      await updateDoc(doc(db, "tasks", task.id), payload);
+      if (shouldAutoProgress) {
+        showToast("세부 과정을 완료했습니다. (업무 상태: 진행 중으로 전환)");
+      }
+    } catch (error) {
+      console.error("[Substep Toggle Error]", error);
+      if (checkboxEl) checkboxEl.checked = !nextDone;
+      showToast("세부 과정 상태 변경 중 오류가 발생했습니다.", "error");
+    } finally {
+      if (checkboxEl) checkboxEl.disabled = false;
+    }
+  }
+
   async function toggleTaskStatus(task) {
     const nextStatus = task.status === "done" ? "in_progress" : "done";
     try {
@@ -734,6 +1075,12 @@ export function createTasksController({
       return;
     }
 
+    const { steps, error: stepsError } = collectFormSteps();
+    if (stepsError) {
+      showToast(stepsError, "error");
+      return;
+    }
+
     const taskId = els.inputId.value;
     els.formSubmit.disabled = true;
 
@@ -747,6 +1094,7 @@ export function createTasksController({
           priority,
           tags,
           description,
+          steps,
           updatedAt: serverTimestamp(),
         });
         showToast("업무가 수정되었습니다.", "success");
@@ -760,6 +1108,7 @@ export function createTasksController({
           priority,
           tags,
           description,
+          steps,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -819,6 +1168,11 @@ export function createTasksController({
         tags: ["장학금", "서류제출", "학생지원처"],
         description:
           "학과장 결재 후 학생지원처 장학팀으로 전자공문 발송. 평점 및 이수학점 기준 누락자 재확인 필요.",
+        steps: [
+          { id: createStepId(), title: "교수님들께 추천 대상자 안내", dueDate: today, done: true },
+          { id: createStepId(), title: "학생 제출 서류 취합 및 누락 확인", dueDate: addDaysYMD(today, 2), done: false },
+          { id: createStepId(), title: "학과장 결재 및 장학팀 최종 제출", dueDate: addDaysYMD(today, 3), done: false },
+        ],
       },
       {
         title: "전공 필수 과목 수강신청 증원 처리",
@@ -902,6 +1256,17 @@ export function createTasksController({
 
   els.btnAdd.addEventListener("click", () => openCreateModal());
   els.btnEmptyAdd.addEventListener("click", () => openCreateModal());
+  if (els.btnAddStep) {
+    els.btnAddStep.addEventListener("click", () => appendStepEditorRow({}, { focus: true }));
+  }
+  if (els.toggleCalendarSteps) {
+    els.toggleCalendarSteps.checked = showCalendarSteps;
+    els.toggleCalendarSteps.addEventListener("change", (e) => {
+      showCalendarSteps = Boolean(e.target.checked);
+      saveShowCalendarSteps(showCalendarSteps);
+      syncCalendarEvents(getFilteredTasks());
+    });
+  }
   els.form.addEventListener("submit", handleFormSubmit);
 
   els.btnToggleDone.addEventListener("click", () => {

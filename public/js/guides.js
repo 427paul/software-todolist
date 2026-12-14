@@ -10,18 +10,18 @@ import {
   updateDoc,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db } from "./firebase-config.js";
-import { canManageGuides } from "./admin.js?v=20261211-8";
+import { canManageGuides } from "./admin.js?v=20261214-2";
 import {
   escapeHtml,
   parseTags,
   renderFormattedContent,
   stripFormattingForPreview,
-} from "./format.js";
+} from "./format.js?v=20261214-2";
 import {
   TAG_GROUPS,
   classifyTagGroup,
   matchesTagSearch,
-} from "./tag-taxonomy.js?v=20261211-8";
+} from "./tag-taxonomy.js?v=20261214-2";
 
 function formatTimestamp(ts) {
   if (!ts) return "";
