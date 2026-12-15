@@ -14,7 +14,7 @@ const MAX_CONTEXT_CHARS = 90000;
 const DEFAULT_MAX_GUIDES = 7;
 const MIN_GUARANTEED_GUIDES = 2;
 const RELATIVE_SCORE_CUTOFF = 0.28;
-const ADAPTIVE_FAST_PATH_MAX_DOCS = 5;
+const ADAPTIVE_FAST_PATH_MAX_DOCS = DEFAULT_MAX_GUIDES;
 const SMART_ROUTER_COMPACT_MAX = 5;
 
 const FALLBACK_MODELS = [
@@ -99,6 +99,19 @@ const BUDGET_TAG_KEYS = new Set([
   "saica 인센티브",
   "saica",
   "발전기금",
+]);
+
+// 금액 구간·범용 문서 태그 (0단계 로컬 검색 점수에는 보조 반영하되, 이 태그들만 자동 보강된 경우에는 1단계 AI 라우터 생략 허용)
+const AUTO_ADDED_GENERIC_TAG_KEYS = new Set([
+  "20만원이하",
+  "300만원미만",
+  "300만원이상",
+  "500만원이상",
+  "기안문",
+  "결재선",
+  "지출결의서",
+  "첨부파일",
+  "적요",
 ]);
 
 /**
@@ -394,17 +407,6 @@ export function retrieveGuides(
   const autoAddedTags = suggestTagsFromQuestion(questionText, allGuideTags).filter(
     (tag) => !selectedLower.has(tag.toLowerCase())
   );
-  const autoAddedGenericLower = new Set([
-    "20만원이하",
-    "300만원미만",
-    "300만원이상",
-    "500만원이상",
-    "기안문",
-    "결재선",
-    "지출결의서",
-    "첨부파일",
-    "적요",
-  ]);
   const baseInferredTags = new Set(inferredTags);
   for (const tag of autoAddedTags) {
     inferredTags.add(tag.toLowerCase());
@@ -481,7 +483,8 @@ export function retrieveGuides(
     for (const tag of matchedInferredTags) {
       const lower = tag.toLowerCase();
       const idf = getTagIdf(lower);
-      const isGenericAutoOnly = !baseInferredTags.has(lower) && autoAddedGenericLower.has(lower);
+      const isGenericAutoOnly =
+        !baseInferredTags.has(lower) && AUTO_ADDED_GENERIC_TAG_KEYS.has(lower);
       inferredTagScore += (isGenericAutoOnly ? 3 : 9) * idf;
       if (inferredActionTags.has(lower) && !isGenericAutoOnly) actionTagHitCount += 1;
     }
@@ -573,14 +576,26 @@ export function retrieveGuides(
 
 /**
  * 조건부 스마트 라우팅 판단:
- * - 태그가 2개 이상 선택되어 있고 누락 태그가 없으며 5건 이하로 좁혀진 단순 질문 -> 1단계 생략(빠른 1회 호출)
- * - 태그가 0~1개이거나 누락 태그가 감지되었거나 6건 이상 몰린 복합 질문 -> 1단계 경량 AI 라우터로 누락 태그·핵심 문서 선별
+ * - 핵심 태그를 포함해 2개 이상 선택되어 있고, 자동 보강 태그 중 핵심 태그(예산·품목·결제수단 등) 누락이 없으며
+ *   1차 검색 후보가 ADAPTIVE_FAST_PATH_MAX_DOCS(7건) 이하인 경우 -> 1단계 AI 라우터 생략(빠른 1회 호출)
+ *   (금액 구간·범용 문서 태그는 이미 0단계 로컬 검색에 반영되므로 Fast Path 탈락 사유에서 제외)
+ * - 태그가 0~1개이거나 범용 태그만 선택했거나 핵심 누락 태그가 감지된 경우 -> 1단계 경량 AI 라우터로 누락 태그·핵심 문서 선별
  */
 export function shouldUseSmartRouter(localRetrieval, selectedTags = []) {
   const matches = localRetrieval?.matches || [];
-  if (!selectedTags.length || !matches.length) return true;
+  if (selectedTags.length < 2 || !matches.length) return true;
+
+  const hasSelectedCoreTag = selectedTags.some(
+    (tag) => !AUTO_ADDED_GENERIC_TAG_KEYS.has(String(tag || "").toLowerCase())
+  );
+  if (!hasSelectedCoreTag) return true;
+
   const autoAdded = localRetrieval?.autoAddedTags || [];
-  if (selectedTags.length <= 1 || autoAdded.length > 0) return true;
+  const missingCoreTags = autoAdded.filter(
+    (tag) => !AUTO_ADDED_GENERIC_TAG_KEYS.has(String(tag || "").toLowerCase())
+  );
+  if (missingCoreTags.length > 0) return true;
+
   const top = matches[0];
   if (matches.length <= ADAPTIVE_FAST_PATH_MAX_DOCS && top.selectedMatchedCount >= 1) {
     return false;
